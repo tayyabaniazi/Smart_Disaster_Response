@@ -1,0 +1,2 @@
+1 "Flood" "Critical" "islamabad" "nxKNXKJS" "Resolved" "13-12-2026 12:01 AM"
+2 "Earthquake" "Medium" "islamabad" "Earthquake reported in Islamabad. Emergency response teams are required." "Active" "13-12-2026 12:03 AM"

@@ -1,4 +1,9 @@
 
+#include <fstream>
+#include <iomanip>
+#include <vector>
+#include <string>
+#include <QDateTime>
 #include <QApplication>
 #include <QWidget>
 #include <QLabel>
@@ -68,6 +73,75 @@ QPushButton* createButton(QString name)
     );
 
     return button;
+}
+
+// Emergency Alert Structure
+
+struct Alert {
+    int id;
+    QString type;
+    QString severity;
+    QString location;
+    QString description;
+    QString status;
+    QString date;
+};
+
+std::vector<Alert> alerts;
+
+// Save Alerts
+
+void saveAlerts()
+{
+    std::ofstream file("data/alerts.txt");
+
+    if (!file.is_open())
+        return;
+
+    for (const auto &a : alerts) {
+        file << a.id << " "
+             << std::quoted(a.type.toStdString()) << " "
+             << std::quoted(a.severity.toStdString()) << " "
+             << std::quoted(a.location.toStdString()) << " "
+             << std::quoted(a.description.toStdString()) << " "
+             << std::quoted(a.status.toStdString()) << " "
+             << std::quoted(a.date.toStdString()) << "\n";
+    }
+}
+
+// Load Alerts
+
+void loadAlerts()
+{
+    alerts.clear();
+
+    std::ifstream file("data/alerts.txt");
+
+    if (!file.is_open())
+        return;
+
+    int id;
+    std::string type, severity, location;
+    std::string description, status, date;
+
+    while (file >> id
+                >> std::quoted(type)
+                >> std::quoted(severity)
+                >> std::quoted(location)
+                >> std::quoted(description)
+                >> std::quoted(status)
+                >> std::quoted(date)) {
+
+        alerts.push_back({
+            id,
+            QString::fromStdString(type),
+            QString::fromStdString(severity),
+            QString::fromStdString(location),
+            QString::fromStdString(description),
+            QString::fromStdString(status),
+            QString::fromStdString(date)
+        });
+    }
 }
 
 int main(int argc, char *argv[])
@@ -236,6 +310,7 @@ int main(int argc, char *argv[])
     recentTitle->setStyleSheet(
         "color: white; font-size: 19px; font-weight: bold;"
     );
+
     contentLayout->addWidget(recentTitle);
 
     QTableWidget *table = new QTableWidget(0, 5);
@@ -360,11 +435,12 @@ int main(int argc, char *argv[])
     };
 
     // Load saved data
-loadIncidents();
-loadVehicles();
 
-// Refresh Dashboard
-refreshDashboard();
+    loadIncidents();
+    loadVehicles();
+    loadAlerts();
+
+    refreshDashboard();
 
     // Add Incident Form
 
@@ -417,6 +493,7 @@ refreshDashboard();
                         "Missing Information",
                         "Please fill in all incident details."
                     );
+
                     return;
                 }
 
@@ -424,6 +501,7 @@ refreshDashboard();
 
                 item.type = typeInput->text().trimmed().toStdString();
                 item.location = locationInput->text().trimmed().toStdString();
+
                 item.description =
                     descriptionInput->toPlainText().trimmed().toStdString();
 
@@ -527,14 +605,17 @@ refreshDashboard();
                     QMessageBox::warning(
                         &addDialog, "Error", "Please fill in all fields."
                     );
+
                     return;
                 }
 
                 Vehicle v;
+
                 v.type = typeInput->text().trimmed().toStdString();
                 v.location = locationInput->text().trimmed().toStdString();
 
                 if (addVehicleRecord(v)) {
+
                     refreshDashboard();
 
                     QMessageBox::information(
@@ -622,6 +703,7 @@ refreshDashboard();
                 QMessageBox::warning(
                     &fleetDialog, "Error", "No vehicles available."
                 );
+
                 return;
             }
 
@@ -629,6 +711,7 @@ refreshDashboard();
                 QMessageBox::warning(
                     &fleetDialog, "Error", "No incidents registered."
                 );
+
                 return;
             }
 
@@ -647,6 +730,7 @@ refreshDashboard();
             );
 
             if (assignVehicleRecord(vehicleId, incidentId)) {
+
                 refreshDashboard();
 
                 QMessageBox::information(
@@ -670,6 +754,7 @@ refreshDashboard();
                 QMessageBox::warning(
                     &fleetDialog, "Error", "No vehicles registered."
                 );
+
                 return;
             }
 
@@ -681,6 +766,7 @@ refreshDashboard();
             );
 
             if (releaseVehicleRecord(vehicleId)) {
+
                 refreshDashboard();
 
                 QMessageBox::information(
@@ -702,11 +788,283 @@ refreshDashboard();
     // Emergency Alerts
 
     QObject::connect(alertButton, &QPushButton::clicked, [&]() {
-        QMessageBox::information(
-            &window,
-            "Emergency Alerts",
-            "Emergency Alerts will be implemented next."
+
+        QDialog alertDialog(&window);
+        alertDialog.setWindowTitle("Emergency Alerts Management");
+        alertDialog.resize(900, 520);
+
+        QVBoxLayout *layout = new QVBoxLayout(&alertDialog);
+
+        QLabel *title = new QLabel("EMERGENCY ALERTS");
+        title->setStyleSheet(
+            "color: #38BDB0; font-size: 21px; font-weight: bold;"
         );
+
+        layout->addWidget(title);
+
+        QTableWidget *alertTable = new QTableWidget(0, 7);
+
+        alertTable->setHorizontalHeaderLabels({
+            "ID", "Type", "Severity", "Location",
+            "Status", "Date", "Description"
+        });
+
+        alertTable->horizontalHeader()->setSectionResizeMode(
+            QHeaderView::Stretch
+        );
+
+        alertTable->verticalHeader()->setVisible(false);
+
+        alertTable->setEditTriggers(
+            QAbstractItemView::NoEditTriggers
+        );
+
+        alertTable->setSelectionBehavior(
+            QAbstractItemView::SelectRows
+        );
+
+        alertTable->setSelectionMode(
+            QAbstractItemView::SingleSelection
+        );
+
+        layout->addWidget(alertTable);
+
+        // Refresh Alert Table
+
+        auto refreshAlerts = [&]() {
+
+            alertTable->setRowCount(
+                static_cast<int>(alerts.size())
+            );
+
+            for (int i = 0; i < static_cast<int>(alerts.size()); i++) {
+
+                const Alert &a = alerts[i];
+
+                alertTable->setItem(i, 0,
+                    new QTableWidgetItem(QString::number(a.id)));
+
+                alertTable->setItem(i, 1,
+                    new QTableWidgetItem(a.type));
+
+                alertTable->setItem(i, 2,
+                    new QTableWidgetItem(a.severity));
+
+                alertTable->setItem(i, 3,
+                    new QTableWidgetItem(a.location));
+
+                alertTable->setItem(i, 4,
+                    new QTableWidgetItem(a.status));
+
+                alertTable->setItem(i, 5,
+                    new QTableWidgetItem(a.date));
+
+                alertTable->setItem(i, 6,
+                    new QTableWidgetItem(a.description));
+            }
+        };
+
+        QPushButton *addAlertButton = new QPushButton("Create Alert");
+
+        QPushButton *resolveButton =
+            new QPushButton("Resolve Selected Alert");
+
+        QPushButton *closeButton = new QPushButton("Close");
+
+        QHBoxLayout *buttons = new QHBoxLayout;
+
+        buttons->addWidget(addAlertButton);
+        buttons->addWidget(resolveButton);
+        buttons->addStretch();
+        buttons->addWidget(closeButton);
+
+        layout->addLayout(buttons);
+
+        refreshAlerts();
+
+        // Create Alert
+
+        QObject::connect(
+            addAlertButton, &QPushButton::clicked, [&]() {
+
+            QDialog createDialog(&alertDialog);
+
+            createDialog.setWindowTitle("Create Emergency Alert");
+            createDialog.resize(440, 390);
+
+            QVBoxLayout *createLayout =
+                new QVBoxLayout(&createDialog);
+
+            QFormLayout *form = new QFormLayout;
+
+            QComboBox *typeInput = new QComboBox;
+
+            typeInput->addItems({
+                "Flood",
+                "Fire",
+                "Earthquake",
+                "Landslide",
+                "Storm",
+                "Other"
+            });
+
+            QComboBox *severityInput = new QComboBox;
+
+            severityInput->addItems({
+                "Critical",
+                "High",
+                "Medium",
+                "Low"
+            });
+
+            QLineEdit *locationInput = new QLineEdit;
+
+            QTextEdit *descriptionInput = new QTextEdit;
+            descriptionInput->setMaximumHeight(110);
+
+            form->addRow("Disaster Type:", typeInput);
+            form->addRow("Severity:", severityInput);
+            form->addRow("Affected Location:", locationInput);
+            form->addRow("Description:", descriptionInput);
+
+            createLayout->addLayout(form);
+
+            QDialogButtonBox *saveButtons = new QDialogButtonBox(
+                QDialogButtonBox::Save |
+                QDialogButtonBox::Cancel
+            );
+
+            createLayout->addWidget(saveButtons);
+
+            QObject::connect(
+                saveButtons,
+                &QDialogButtonBox::rejected,
+                &createDialog,
+                &QDialog::reject
+            );
+
+            QObject::connect(
+                saveButtons,
+                &QDialogButtonBox::accepted,
+                [&]() {
+
+                if (locationInput->text().trimmed().isEmpty() ||
+                    descriptionInput->toPlainText().trimmed().isEmpty()) {
+
+                    QMessageBox::warning(
+                        &createDialog,
+                        "Missing Information",
+                        "Please enter the affected location and description."
+                    );
+
+                    return;
+                }
+
+                int newId = 1;
+
+                for (const auto &a : alerts) {
+                    if (a.id >= newId)
+                        newId = a.id + 1;
+                }
+
+                Alert newAlert;
+
+                newAlert.id = newId;
+
+                newAlert.type = typeInput->currentText();
+
+                newAlert.severity = severityInput->currentText();
+
+                newAlert.location =
+                    locationInput->text().trimmed();
+
+                newAlert.description =
+                    descriptionInput->toPlainText().trimmed();
+
+                newAlert.status = "Active";
+
+                newAlert.date =
+                    QDateTime::currentDateTime().toString(
+                        "dd-MM-yyyy hh:mm AP"
+                    );
+
+                alerts.push_back(newAlert);
+
+                saveAlerts();
+                refreshAlerts();
+
+                QMessageBox::information(
+                    &createDialog,
+                    "Success",
+                    "Emergency alert created successfully."
+                );
+
+                createDialog.accept();
+            });
+
+            createDialog.exec();
+        });
+
+        // Resolve Alert
+
+        QObject::connect(
+            resolveButton, &QPushButton::clicked, [&]() {
+
+            int row = alertTable->currentRow();
+
+            if (row < 0 || !alertTable->item(row, 0)) {
+
+                QMessageBox::warning(
+                    &alertDialog,
+                    "No Selection",
+                    "Please select an alert first."
+                );
+
+                return;
+            }
+
+            int alertId =
+                alertTable->item(row, 0)->text().toInt();
+
+            for (auto &a : alerts) {
+
+                if (a.id == alertId) {
+
+                    if (a.status == "Resolved") {
+
+                        QMessageBox::information(
+                            &alertDialog,
+                            "Information",
+                            "This alert is already resolved."
+                        );
+
+                        return;
+                    }
+
+                    a.status = "Resolved";
+
+                    saveAlerts();
+                    refreshAlerts();
+
+                    QMessageBox::information(
+                        &alertDialog,
+                        "Success",
+                        "Alert marked as resolved."
+                    );
+
+                    return;
+                }
+            }
+        });
+
+        QObject::connect(
+            closeButton,
+            &QPushButton::clicked,
+            &alertDialog,
+            &QDialog::accept
+        );
+
+        alertDialog.exec();
     });
 
     window.show();

@@ -34,7 +34,11 @@ enum Priority {
 
                                                             string getPriorityName(Priority priority);
                                                             string getStatusName(Status status);
-
+const Incident* getIncidents();
+int getIncidentCount();
+bool addIncidentRecord(const Incident& item);
+void saveIncidents();
+void loadIncidents();
                                                             #endif
 
                 

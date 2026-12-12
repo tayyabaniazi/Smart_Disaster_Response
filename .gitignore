@@ -5,3 +5,11 @@ build/
 bin/
 *.user
 .DS_Store
+
+# Local executables
+/disaster_app
+/disaster_gui
+/incident_app
+
+# VS Code settings
+.vscode/

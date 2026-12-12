@@ -2,6 +2,8 @@
 #include "incident.h"
 #include <iostream>
 #include <limits>
+#include <fstream>
+#include <iomanip>
 using namespace std;
 
 Incident incidents[100];
@@ -61,6 +63,8 @@ void addIncident() {
     incidents[incidentCount] = item;
     incidentCount++;
 
+    saveIncidents();
+
     cout << "Incident added successfully!\n";
 }
 
@@ -103,10 +107,86 @@ void updateIncidentStatus() {
             }
 
             incidents[i].status = static_cast<Status>(s - 1);
+
+            saveIncidents();
+
             cout << "Status updated successfully!\n";
             return;
         }
     }
 
     cout << "Incident not found!\n";
+}
+
+const Incident* getIncidents() {
+    return incidents;
+}
+
+int getIncidentCount() {
+    return incidentCount;
+}
+
+bool addIncidentRecord(const Incident& item) {
+    if (incidentCount >= 100) {
+        return false;
+    }
+
+    Incident newItem = item;
+    newItem.id = incidentCount + 1;
+
+    incidents[incidentCount] = newItem;
+    incidentCount++;
+
+    saveIncidents();
+
+    return true;
+}
+
+void saveIncidents() {
+    ofstream file("data/incidents.txt");
+
+    if (!file) {
+        cout << "Unable to save incidents!\n";
+        return;
+    }
+
+    for (int i = 0; i < incidentCount; i++) {
+        file << incidents[i].id << " "
+             << quoted(incidents[i].type) << " "
+             << quoted(incidents[i].location) << " "
+             << quoted(incidents[i].description) << " "
+             << static_cast<int>(incidents[i].priority) << " "
+             << static_cast<int>(incidents[i].status) << "\n";
+    }
+}
+
+void loadIncidents() {
+    ifstream file("data/incidents.txt");
+
+    if (!file)
+        return;
+
+    incidentCount = 0;
+
+    while (incidentCount < 100) {
+        Incident item;
+        int priority, status;
+
+        if (!(file >> item.id
+                  >> quoted(item.type)
+                  >> quoted(item.location)
+                  >> quoted(item.description)
+                  >> priority
+                  >> status))
+            break;
+
+        if (priority < 1 || priority > 4 || status < 0 || status > 2)
+            continue;
+
+        item.priority = static_cast<Priority>(priority);
+        item.status = static_cast<Status>(status);
+
+        incidents[incidentCount] = item;
+        incidentCount++;
+    }
 }

@@ -49,6 +49,7 @@ void addIncident() {
     getline(cin, item.description);
 
     int p;
+
     cout << "Priority (1-Critical, 2-High, 3-Medium, 4-Low): ";
     cin >> p;
 
@@ -106,11 +107,10 @@ void updateIncidentStatus() {
                 return;
             }
 
-            incidents[i].status = static_cast<Status>(s - 1);
+            if (updateIncidentStatusById(id, static_cast<Status>(s - 1))) {
+                cout << "Status updated successfully!\n";
+            }
 
-            saveIncidents();
-
-            cout << "Status updated successfully!\n";
             return;
         }
     }
@@ -140,6 +140,18 @@ bool addIncidentRecord(const Incident& item) {
     saveIncidents();
 
     return true;
+}
+
+bool updateIncidentStatusById(int id, Status status) {
+    for (int i = 0; i < incidentCount; i++) {
+        if (incidents[i].id == id) {
+            incidents[i].status = status;
+            saveIncidents();
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void saveIncidents() {

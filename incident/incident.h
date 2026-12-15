@@ -8,37 +8,40 @@ using namespace std;
 
 enum Priority {
     CRITICAL = 1,
-        HIGH = 2,
-            MEDIUM = 3,
-                LOW = 4
-                };
+    HIGH = 2,
+    MEDIUM = 3,
+    LOW = 4
+};
 
-                enum Status {
-                        PENDING,
-                            IN_PROGRESS,
-                                RESOLVED
-                                };
+enum Status {
+    PENDING,
+    IN_PROGRESS,
+    RESOLVED
+};
 
-                                struct Incident {
-                                        int id;
-                                            string type;
-                                                string location;
-                                                    string description;
-                                                        Priority priority;
-                                                            Status status;
-                                                            };
+struct Incident {
+    int id;
+    string type;
+    string location;
+    string description;
+    Priority priority;
+    Status status;
+};
 
-                                                            void addIncident();
-                                                            void displayIncidents();
-                                                            void updateIncidentStatus();
+void addIncident();
+void displayIncidents();
+void updateIncidentStatus();
 
-                                                            string getPriorityName(Priority priority);
-                                                            string getStatusName(Status status);
+string getPriorityName(Priority priority);
+string getStatusName(Status status);
+
 const Incident* getIncidents();
 int getIncidentCount();
+
 bool addIncidentRecord(const Incident& item);
+bool updateIncidentStatusById(int id, Status status);
+
 void saveIncidents();
 void loadIncidents();
-                                                            #endif
 
-                
+#endif

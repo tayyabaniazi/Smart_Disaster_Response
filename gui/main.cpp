@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <vector>
 #include <string>
+#include <sstream>
 #include <QDateTime>
 #include <QApplication>
 #include <QWidget>
@@ -28,7 +29,7 @@
 
 #include "../incident/incident.h"
 #include "../fleet/fleet.h"
-
+#include "../incident/scheduler.h"
 QFrame* createCard(QString heading, QString color, QLabel *&value)
 {
     QFrame *card = new QFrame;
@@ -79,6 +80,7 @@ QPushButton* createButton(QString name)
 
 struct Alert {
     int id;
+    int incidentId;
     QString type;
     QString severity;
     QString location;
@@ -100,6 +102,7 @@ void saveAlerts()
 
     for (const auto &a : alerts) {
         file << a.id << " "
+             << a.incidentId << " "
              << std::quoted(a.type.toStdString()) << " "
              << std::quoted(a.severity.toStdString()) << " "
              << std::quoted(a.location.toStdString()) << " "
@@ -109,7 +112,7 @@ void saveAlerts()
     }
 }
 
-// Load Alerts
+// Load Alerts (supports old records without Incident ID)
 
 void loadAlerts()
 {
@@ -120,20 +123,44 @@ void loadAlerts()
     if (!file.is_open())
         return;
 
-    int id;
-    std::string type, severity, location;
-    std::string description, status, date;
+    std::string line;
 
-    while (file >> id
-                >> std::quoted(type)
-                >> std::quoted(severity)
-                >> std::quoted(location)
-                >> std::quoted(description)
-                >> std::quoted(status)
-                >> std::quoted(date)) {
+    while (std::getline(file, line)) {
+
+        std::stringstream row(line);
+
+        int id, incidentId = 0;
+        std::string type, severity, location;
+        std::string description, status, date;
+
+        if (!(row >> id))
+            continue;
+
+        row >> std::ws;
+
+        if (row.peek() == '"') {
+            if (!(row >> std::quoted(type)
+                      >> std::quoted(severity)
+                      >> std::quoted(location)
+                      >> std::quoted(description)
+                      >> std::quoted(status)
+                      >> std::quoted(date)))
+                continue;
+        }
+        else {
+            if (!(row >> incidentId
+                      >> std::quoted(type)
+                      >> std::quoted(severity)
+                      >> std::quoted(location)
+                      >> std::quoted(description)
+                      >> std::quoted(status)
+                      >> std::quoted(date)))
+                continue;
+        }
 
         alerts.push_back({
             id,
+            incidentId,
             QString::fromStdString(type),
             QString::fromStdString(severity),
             QString::fromStdString(location),
@@ -231,7 +258,8 @@ int main(int argc, char *argv[])
     QPushButton *incidentButton = createButton("Incident Management");
     QPushButton *fleetButton = createButton("Fleet Management");
     QPushButton *alertButton = createButton("Emergency Alerts");
-
+    QPushButton *fcfsButton = createButton("FCFS Scheduling");
+    QPushButton *completeButton = createButton("Complete Incident");
     sideLayout->addWidget(logo);
     sideLayout->addWidget(menuTitle);
     sideLayout->addSpacing(12);
@@ -239,6 +267,8 @@ int main(int argc, char *argv[])
     sideLayout->addWidget(incidentButton);
     sideLayout->addWidget(fleetButton);
     sideLayout->addWidget(alertButton);
+    sideLayout->addWidget(fcfsButton);
+    sideLayout->addWidget(completeButton);
     sideLayout->addStretch();
 
     QLabel *footer = new QLabel("SMART RESPONSE SYSTEM\nVersion 1.0");
@@ -513,14 +543,57 @@ int main(int argc, char *argv[])
 
                 if (addIncidentRecord(item)) {
 
+                    const Incident *savedIncidents = getIncidents();
+                    int count = getIncidentCount();
+                    int incidentId = savedIncidents[count - 1].id;
+
+                    // Automatically create an alert for critical incidents
+
+                    if (item.priority == CRITICAL) {
+
+                        int newAlertId = 1;
+
+                        for (const auto &a : alerts) {
+                            if (a.id >= newAlertId)
+                                newAlertId = a.id + 1;
+                        }
+
+                        Alert newAlert;
+
+                        newAlert.id = newAlertId;
+                        newAlert.incidentId = incidentId;
+                        newAlert.type =
+                            QString::fromStdString(item.type);
+                        newAlert.severity = "Critical";
+                        newAlert.location =
+                            QString::fromStdString(item.location);
+                        newAlert.description =
+                            QString::fromStdString(item.description);
+                        newAlert.status = "Active";
+                        newAlert.date =
+                            QDateTime::currentDateTime().toString(
+                                "dd-MM-yyyy hh:mm AP"
+                            );
+
+                        alerts.push_back(newAlert);
+                        saveAlerts();
+
+                        QMessageBox::information(
+                            &dialog,
+                            "Emergency Alert Created",
+                            "Critical incident registered successfully.\n"
+                            "An emergency alert has also been generated."
+                        );
+                    }
+                    else {
+                        QMessageBox::information(
+                            &dialog,
+                            "Success",
+                            "Incident added successfully!"
+                        );
+                    }
+
                     refreshDashboard();
-
-                    QMessageBox::information(
-                        &dialog,
-                        "Success",
-                        "Incident added successfully!"
-                    );
-
                     dialog.accept();
                 }
                 else {
@@ -541,6 +614,92 @@ int main(int argc, char *argv[])
     QObject::connect(dashboardButton, &QPushButton::clicked, [&]() {
         heading->setText("Dashboard Overview");
     });
+  
+// FCFS Scheduling
+
+QObject::connect(fcfsButton, &QPushButton::clicked, [&]() {
+
+    Incident processedIncident;
+
+    if (processNextFCFS(processedIncident)) {
+
+        refreshDashboard();
+
+        QMessageBox::information(
+            &window,
+            "FCFS Scheduling",
+            QString::fromStdString(
+                "Incident ID: " + to_string(processedIncident.id) +
+                "\nType: " + processedIncident.type +
+                "\nLocation: " + processedIncident.location +
+                "\nStatus: In Progress"
+            )
+        );
+    }
+    else {
+        QMessageBox::information(
+            &window,
+            "FCFS Scheduling",
+            "No pending incidents available!"
+        );
+    }
+});
+
+// Complete Incident
+
+QObject::connect(completeButton, &QPushButton::clicked, [&]() {
+
+    bool ok;
+
+    int id = QInputDialog::getInt(
+        &window,
+        "Complete Incident",
+        "Enter Incident ID:",
+        1, 1, 100, 1, &ok
+    );
+
+    if (!ok)
+        return;
+
+    const Incident* incidents = getIncidents();
+    int count = getIncidentCount();
+
+    for (int i = 0; i < count; i++) {
+
+        if (incidents[i].id == id) {
+
+            if (incidents[i].status != IN_PROGRESS) {
+
+                QMessageBox::warning(
+                    &window,
+                    "Invalid Status",
+                    "Only In Progress incidents can be completed."
+                );
+
+                return;
+            }
+
+            if (updateIncidentStatusById(id, RESOLVED)) {
+
+                refreshDashboard();
+
+                QMessageBox::information(
+                    &window,
+                    "Success",
+                    "Incident successfully marked as Resolved!"
+                );
+            }
+
+            return;
+        }
+    }
+
+    QMessageBox::warning(
+        &window,
+        "Not Found",
+        "Incident ID not found!"
+    );
+});
 
     // Fleet Management
 
@@ -791,7 +950,7 @@ int main(int argc, char *argv[])
 
         QDialog alertDialog(&window);
         alertDialog.setWindowTitle("Emergency Alerts Management");
-        alertDialog.resize(900, 520);
+        alertDialog.resize(1000, 550);
 
         QVBoxLayout *layout = new QVBoxLayout(&alertDialog);
 
@@ -802,11 +961,11 @@ int main(int argc, char *argv[])
 
         layout->addWidget(title);
 
-        QTableWidget *alertTable = new QTableWidget(0, 7);
+        QTableWidget *alertTable = new QTableWidget(0, 8);
 
         alertTable->setHorizontalHeaderLabels({
-            "ID", "Type", "Severity", "Location",
-            "Status", "Date", "Description"
+            "Alert ID", "Incident ID", "Type", "Severity",
+            "Location", "Status", "Date", "Description"
         });
 
         alertTable->horizontalHeader()->setSectionResizeMode(
@@ -845,21 +1004,26 @@ int main(int argc, char *argv[])
                     new QTableWidgetItem(QString::number(a.id)));
 
                 alertTable->setItem(i, 1,
-                    new QTableWidgetItem(a.type));
+                    new QTableWidgetItem(
+                        a.incidentId == 0 ? "Manual" :
+                        QString::number(a.incidentId)));
 
                 alertTable->setItem(i, 2,
-                    new QTableWidgetItem(a.severity));
+                    new QTableWidgetItem(a.type));
 
                 alertTable->setItem(i, 3,
-                    new QTableWidgetItem(a.location));
+                    new QTableWidgetItem(a.severity));
 
                 alertTable->setItem(i, 4,
-                    new QTableWidgetItem(a.status));
+                    new QTableWidgetItem(a.location));
 
                 alertTable->setItem(i, 5,
-                    new QTableWidgetItem(a.date));
+                    new QTableWidgetItem(a.status));
 
                 alertTable->setItem(i, 6,
+                    new QTableWidgetItem(a.date));
+
+                alertTable->setItem(i, 7,
                     new QTableWidgetItem(a.description));
             }
         };
@@ -970,6 +1134,7 @@ int main(int argc, char *argv[])
                 Alert newAlert;
 
                 newAlert.id = newId;
+                newAlert.incidentId = 0;
 
                 newAlert.type = typeInput->currentText();
 

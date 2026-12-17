@@ -10,6 +10,19 @@ bin/
 /disaster_app
 /disaster_gui
 /incident_app
+/incident_worker
+/fifo_sender
+/fifo_receiver
+/fleet_dispatcher
+/gui/disaster_gui
+/tests/test_incident
+/tests/test_fleet
+/tests/test_integration
+
+# Runtime logs and temporary test outputs
+data/system.log
+tests/*.tmp
+tests/*.txt
 
 # VS Code settings
 .vscode/

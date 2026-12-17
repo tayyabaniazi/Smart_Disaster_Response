@@ -331,7 +331,7 @@ int main(int argc, char* argv[]) {
     QGridLayout* kpiGrid = new QGridLayout;
     kpiGrid->setSpacing(12);
     QLabel *kpiTotal, *kpiActive, *kpiCritical, *kpiPending;
-    QLabel *kpiResolved, *kpiAvailVeh, *kpiAssignedVeh, *kpiActiveAlerts;
+    QLabel *kpiResolved, *kpiAvailVeh, *kpiAssignedVeh, *kpiPendingDispatch;
 
     kpiGrid->addWidget(createKpiCard("TOTAL INCIDENTS", "#38BDB0", kpiTotal), 0, 0);
     kpiGrid->addWidget(createKpiCard("ACTIVE INCIDENTS", "#38BDF8", kpiActive), 0, 1);
@@ -340,7 +340,7 @@ int main(int argc, char* argv[]) {
     kpiGrid->addWidget(createKpiCard("RESOLVED", "#10B981", kpiResolved), 1, 0);
     kpiGrid->addWidget(createKpiCard("AVAILABLE VEHICLES", "#10B981", kpiAvailVeh), 1, 1);
     kpiGrid->addWidget(createKpiCard("ASSIGNED VEHICLES", "#F87171", kpiAssignedVeh), 1, 2);
-    kpiGrid->addWidget(createKpiCard("ACTIVE ALERTS", "#FBBF24", kpiActiveAlerts), 1, 3);
+    kpiGrid->addWidget(createKpiCard("PENDING DISPATCHES", "#FBBF24", kpiPendingDispatch), 1, 3);
     dashLay->addLayout(kpiGrid);
 
     QHBoxLayout* quickBar = new QHBoxLayout;
@@ -628,6 +628,8 @@ int main(int argc, char* argv[]) {
             if (a.status != "Resolved") activeAlertsCount++;
         }
 
+        int pendingDispatches = fleetPanel ? fleetPanel->dispatchManager().getStatistics().pendingRequests : 0;
+
         kpiTotal->setText(QString::number(totalInc));
         kpiActive->setText(QString::number(activeInc));
         kpiCritical->setText(QString::number(criticalInc));
@@ -635,13 +637,14 @@ int main(int argc, char* argv[]) {
         kpiResolved->setText(QString::number(resolvedInc));
         kpiAvailVeh->setText(QString::number(availVeh));
         kpiAssignedVeh->setText(QString::number(assignedVeh));
-        kpiActiveAlerts->setText(QString::number(activeAlertsCount));
+        kpiPendingDispatch->setText(QString::number(pendingDispatches));
 
         noticeText->setText(
-            QString("%1 active incident(s) (%2 critical), %3 vehicle(s) ready, %4 active emergency alert(s).")
+            QString("%1 active incident(s) (%2 critical), %3 vehicle(s) ready, %4 pending dispatch(es), %5 active alert(s).")
                 .arg(activeInc)
                 .arg(criticalInc)
                 .arg(availVeh)
+                .arg(pendingDispatches)
                 .arg(activeAlertsCount)
         );
 

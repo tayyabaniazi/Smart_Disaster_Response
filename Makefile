@@ -15,7 +15,11 @@ INCIDENT_SRCS := \
 	incident/signal_manager.cpp \
 	incident/thread_manager.cpp
 
-FLEET_SRCS := fleet/fleet.cpp
+FLEET_SRCS := \
+	fleet/fleet.cpp \
+	fleet/round_robin.cpp \
+	fleet/sjf.cpp \
+	fleet/dispatch_manager.cpp
 
 GUI_SRCS := \
 	gui/chart_widgets.cpp \
@@ -29,7 +33,7 @@ GUI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(GUI_SRCS))
 
 .PHONY: all clean test run
 
-all: disaster_gui incident_worker fifo_sender fifo_receiver incident_app
+all: disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app
 
 $(BUILD_DIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
@@ -51,17 +55,29 @@ fifo_sender: $(COMMON_OBJS) $(INCIDENT_OBJS) incident/fifo_sender.cpp
 fifo_receiver: incident/fifo_receiver.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@
 
+fleet_dispatcher: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) fleet/fleet_receiver.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
 incident_app: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) incident/main.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 tests/test_incident: $(COMMON_OBJS) $(INCIDENT_OBJS) tests/test_incident.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-test: incident_worker tests/test_incident
+tests/test_fleet: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_fleet.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+tests/test_integration: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_integration.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+test: incident_worker tests/test_incident tests/test_fleet tests/test_integration
 	./tests/test_incident
+	./tests/test_fleet
+	./tests/test_integration
 
 run: all
 	./disaster_gui
 
 clean:
-	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver incident_app tests/test_incident tests/tmp_*.txt
+	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
+	       tests/test_incident tests/test_fleet tests/test_integration tests/tmp_*.txt

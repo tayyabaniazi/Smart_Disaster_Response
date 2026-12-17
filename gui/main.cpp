@@ -30,6 +30,7 @@
 #include "../incident/incident.h"
 #include "../fleet/fleet.h"
 #include "../incident/scheduler.h"
+#include "../incident/process_manager.h"
 QFrame* createCard(QString heading, QString color, QLabel *&value)
 {
     QFrame *card = new QFrame;
@@ -259,6 +260,8 @@ int main(int argc, char *argv[])
     QPushButton *fleetButton = createButton("Fleet Management");
     QPushButton *alertButton = createButton("Emergency Alerts");
     QPushButton *fcfsButton = createButton("FCFS Scheduling");
+    QPushButton *priorityButton = createButton("Priority Scheduling");
+    QPushButton *processButton = createButton("Run Incident Worker");
     QPushButton *completeButton = createButton("Complete Incident");
     sideLayout->addWidget(logo);
     sideLayout->addWidget(menuTitle);
@@ -268,6 +271,8 @@ int main(int argc, char *argv[])
     sideLayout->addWidget(fleetButton);
     sideLayout->addWidget(alertButton);
     sideLayout->addWidget(fcfsButton);
+    sideLayout->addWidget(priorityButton);
+    sideLayout->addWidget(processButton);
     sideLayout->addWidget(completeButton);
     sideLayout->addStretch();
 
@@ -353,7 +358,10 @@ int main(int argc, char *argv[])
     table->verticalHeader()->setVisible(false);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setMinimumHeight(190);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setMinimumHeight(320);
+table->setMaximumHeight(330);
+table->verticalHeader()->setDefaultSectionSize(30);
 
     table->setStyleSheet(
         "QTableWidget {"
@@ -463,7 +471,24 @@ int main(int argc, char *argv[])
                         getStatusName(incidents[i].status))));
         }
     };
+    // Get selected incident ID from dashboard table
 
+    auto getSelectedIncidentId = [&]() -> int {
+
+        int row = table->currentRow();
+
+        if (row < 0 || !table->item(row, 0)) {
+            QMessageBox::warning(
+                &window,
+                "No Incident Selected",
+                "Please select an incident from the table first."
+            );
+
+            return -1;
+        }
+
+        return table->item(row, 0)->text().toInt();
+    };
     // Load saved data
 
     loadIncidents();
@@ -617,20 +642,24 @@ int main(int argc, char *argv[])
   
 // FCFS Scheduling
 
-QObject::connect(fcfsButton, &QPushButton::clicked, [&]() {
+
+// Priority Scheduling
+
+QObject::connect(priorityButton, &QPushButton::clicked, [&]() {
 
     Incident processedIncident;
 
-    if (processNextFCFS(processedIncident)) {
+    if (processNextPriority(processedIncident)) {
 
         refreshDashboard();
 
         QMessageBox::information(
             &window,
-            "FCFS Scheduling",
+            "Priority Scheduling",
             QString::fromStdString(
                 "Incident ID: " + to_string(processedIncident.id) +
                 "\nType: " + processedIncident.type +
+                "\nPriority: " + getPriorityName(processedIncident.priority) +
                 "\nLocation: " + processedIncident.location +
                 "\nStatus: In Progress"
             )
@@ -639,7 +668,7 @@ QObject::connect(fcfsButton, &QPushButton::clicked, [&]() {
     else {
         QMessageBox::information(
             &window,
-            "FCFS Scheduling",
+            "Priority Scheduling",
             "No pending incidents available!"
         );
     }
@@ -649,16 +678,9 @@ QObject::connect(fcfsButton, &QPushButton::clicked, [&]() {
 
 QObject::connect(completeButton, &QPushButton::clicked, [&]() {
 
-    bool ok;
+    int id = getSelectedIncidentId();
 
-    int id = QInputDialog::getInt(
-        &window,
-        "Complete Incident",
-        "Enter Incident ID:",
-        1, 1, 100, 1, &ok
-    );
-
-    if (!ok)
+    if (id == -1)
         return;
 
     const Incident* incidents = getIncidents();
@@ -685,22 +707,60 @@ QObject::connect(completeButton, &QPushButton::clicked, [&]() {
 
                 QMessageBox::information(
                     &window,
-                    "Success",
-                    "Incident successfully marked as Resolved!"
+                    "Incident Completed",
+                    "Incident #" + QString::number(id) +
+                    " has been successfully resolved."
                 );
             }
 
             return;
         }
     }
-
-    QMessageBox::warning(
-        &window,
-        "Not Found",
-        "Incident ID not found!"
-    );
 });
 
+
+ // Run Incident Worker
+
+QObject::connect(processButton, &QPushButton::clicked, [&]() {
+
+    int id = getSelectedIncidentId();
+
+    if (id == -1)
+        return;
+
+    const Incident* incidents = getIncidents();
+    int count = getIncidentCount();
+
+    for (int i = 0; i < count; i++) {
+
+        if (incidents[i].id == id) {
+
+            bool result = runIncidentWorker(incidents[i]);
+
+            if (result) {
+
+                QMessageBox::information(
+                    &window,
+                    "Worker Process",
+                    "Incident #" + QString::number(id) +
+                    "\n\nChild process created successfully."
+                    "\nExecution completed."
+                    "\nChild process reaped using waitpid()."
+                );
+            }
+            else {
+
+                QMessageBox::warning(
+                    &window,
+                    "Process Error",
+                    "Failed to execute incident worker."
+                );
+            }
+
+            return;
+        }
+    }
+});
     // Fleet Management
 
     QObject::connect(fleetButton, &QPushButton::clicked, [&]() {

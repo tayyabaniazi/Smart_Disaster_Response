@@ -5,5 +5,6 @@
 #include "incident.h"
 
 bool processNextFCFS(Incident &processedIncident);
+bool processNextPriority(Incident &processedIncident);
 
 #endif

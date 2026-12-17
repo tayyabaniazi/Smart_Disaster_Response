@@ -31,6 +31,8 @@
 #include "../fleet/fleet.h"
 #include "../incident/scheduler.h"
 #include "../incident/process_manager.h"
+#include "../incident/fifo_manager.h"
+
 QFrame* createCard(QString heading, QString color, QLabel *&value)
 {
     QFrame *card = new QFrame;
@@ -262,6 +264,7 @@ int main(int argc, char *argv[])
     QPushButton *fcfsButton = createButton("FCFS Scheduling");
     QPushButton *priorityButton = createButton("Priority Scheduling");
     QPushButton *processButton = createButton("Run Incident Worker");
+    QPushButton *dispatchButton = createButton("Send to Fleet");
     QPushButton *completeButton = createButton("Complete Incident");
     sideLayout->addWidget(logo);
     sideLayout->addWidget(menuTitle);
@@ -273,6 +276,7 @@ int main(int argc, char *argv[])
     sideLayout->addWidget(fcfsButton);
     sideLayout->addWidget(priorityButton);
     sideLayout->addWidget(processButton);
+    sideLayout->addWidget(dispatchButton);
     sideLayout->addWidget(completeButton);
     sideLayout->addStretch();
 
@@ -761,6 +765,47 @@ QObject::connect(processButton, &QPushButton::clicked, [&]() {
         }
     }
 });
+
+
+// Send Incident to Fleet Dispatcher through FIFO
+
+QObject::connect(dispatchButton, &QPushButton::clicked, [&]() {
+
+    int id = getSelectedIncidentId();
+
+    if (id == -1)
+        return;
+
+    const Incident* incidents = getIncidents();
+    int count = getIncidentCount();
+
+    for (int i = 0; i < count; i++) {
+
+        if (incidents[i].id == id) {
+
+            if (sendIncidentToFleet(incidents[i])) {
+
+                QMessageBox::information(
+                    &window,
+                    "Fleet Dispatch",
+                    "Incident #" + QString::number(id) +
+                    " successfully sent to Fleet Dispatcher!"
+                );
+
+            } else {
+
+                QMessageBox::warning(
+                    &window,
+                    "Fleet Dispatcher Offline",
+                    "Start the Fleet Dispatcher receiver first."
+                );
+            }
+
+            return;
+        }
+    }
+});
+
     // Fleet Management
 
     QObject::connect(fleetButton, &QPushButton::clicked, [&]() {

@@ -1,4 +1,5 @@
 #include "emergency_copilot.h"
+#include "../resources/manager.h"
 #include "../coordination/agency_coordinator.h"
 #include "../notifications/notification_center.h"
 #include "../security/auth_manager.h"
@@ -59,6 +60,19 @@ CopilotResponse EmergencyCopilot::ask(const std::string& prompt,
 
     UserAccount user = AuthManager::instance().currentUser();
     std::string qLow = lowStr(prompt);
+
+    if (hasWord(qLow, "shelter") || hasWord(qLow, "stock") || hasWord(qLow, "supplies") ||
+        hasWord(qLow, "resource") || hasWord(qLow, "banker") || hasWord(qLow, "allocation")) {
+        try {
+            resp.answerText = relief::Manager::report(QString::fromStdString(prompt), contextIncidentId).toStdString();
+            resp.dataSourcesUsed.push_back("Permitted inventory, shelter and allocation records");
+        } catch (const std::exception&) {
+            resp.answerText = "Resource data is unavailable in this session.";
+            resp.authorized = false;
+        }
+        // Never replay scoped inventory after an agency or role change.
+        return resp;
+    }
 
     // Filter incidents strictly by user's agency & permissions
     auto allIncidents = readAllIncidents();

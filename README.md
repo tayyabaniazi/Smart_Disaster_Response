@@ -1,116 +1,130 @@
 # Smart Disaster Response & Rescue Coordination System
+### AI-Powered Emergency Operations Platform | C++17 | Qt6 | Linux OS | SQLite
 
-An interactive Linux-based Emergency Operations Centre simulator built in **C++17**, **POSIX Linux System Calls**, **pthreads**, **Named FIFOs / Pipes**, **Signals**, and **Qt6 Widgets**.
+An advanced, modular Linux Emergency Operations Centre (EOC) platform that combines real Operating Systems mechanisms (`fork/exec/waitpid`, anonymous pipes, Named FIFOs, `sigaction` signals, `pthreads`, mutexes, semaphores, CPU scheduling algorithms) with an AI Emergency Intelligence Engine, Real-Time External Data Integration, Interactive Command Map, Grounded AI Emergency Copilot, Multi-Agency Coordination, and Role-Based Access Control (RBAC).
 
----
-
-## Project Objectives & Operating Systems Concepts
-
-| OS Concept | Implementation | Module / Owner |
-|---|---|---|
-| **Process Management** | Real `fork()`, `execl()`, `waitpid()`, `getpid()`, `getppid()`, `EINTR` & zombie prevention | Tayyaba (`incident/process_manager.cpp`, `incident/incident_worker.cpp`) |
-| **Anonymous Pipe IPC** | Child worker writes validated triage payload (`WORKER_OK\|...`) to parent over `pipe()` | Tayyaba (`incident/process_manager.cpp`) |
-| **Named FIFO IPC** | Structured cross-process messaging on `/tmp/disaster_incident_fifo` (`mkfifo`, `O_NONBLOCK`, `poll()`) | Tayyaba (`incident/fifo_manager.cpp`) & Natasha (`fleet/dispatch_manager.cpp`) |
-| **Linux Signal Handling** | `sigaction()` for `SIGUSR1` (priority alerts) and `SIGINT` (graceful shutdown) with async-safe self-pipe + `QSocketNotifier` | Tayyaba (`incident/signal_manager.cpp`) |
-| **Multithreading** | POSIX `pthreads` Intake Thread & Queue Processor Thread; Intake uses non-default 2 MB stack (`pthread_attr_setstacksize`) | Tayyaba (`incident/thread_manager.cpp`) |
-| **Synchronization** | `pthread_mutex_t`, `pthread_cond_t`, and `sem_t` (`emptySlots`, `filledSlots`) bounded producer-consumer queue | Tayyaba (`incident/thread_manager.cpp`) |
-| **CPU / Task Scheduling** | FCFS, Priority Scheduling, Round Robin (configurable quantum), Non-Preemptive SJF + X-vs-Y benchmarks | Tayyaba (`incident/scheduler.cpp`) & Natasha (`fleet/round_robin.cpp`, `fleet/sjf.cpp`) |
-| **Qt6 Operations GUI** | Dark navy/teal EOC dashboard with KPI cards, filtering, Gantt & comparison charts, live OS monitor, and event log | Shared (`gui/`) |
-| **Data Persistence** | Validated text-file persistence in `data/incidents.txt`, `data/vehicles.txt`, `data/alerts.txt` | Tayyaba & Natasha |
-| **xv6 Kernel Extensions** | `setincidentprio()` & `dispatchstat()` — **Pending** (xv6 source tree & RISC-V/QEMU toolchain not present in workspace) | See `xv6/README.md` |
+> **Note:** This is a university Operating Systems & Software Engineering platform prototype. It is not certified for live production emergency deployment without field testing, security audits, and authorized agency integrations.
 
 ---
 
-## Team Ownership & Branch Workflow
-
-- **Tayyaba Niazi (`tayyabaniazi`)** — Branch `Tayyaba` (`Tayyaba <tayyabaniazi506@gmail.com>`): Incident Manager, FCFS & Priority Scheduling, `fork/exec/pipe/waitpid`, Named FIFO sender, `SIGUSR1`/`SIGINT`, `pthreads` + mutex + semaphores, Scheduling Benchmarks, Shared GUI shell.
-- **Natasha Hassan (`natashahassan888`)** — Branch `natasha` (`Natasha.h <Natashahassan888@gmail.com>`): Fleet Dispatcher, Vehicle Management, Round Robin & SJF Scheduling, Named FIFO receiver, Waiting-for-Resources queue, Fleet Statistics, Fleet & Dispatch GUI panel.
-- **Zille** — Resource & Shelter Manager (independent module; only abstract boundary defined in `common/shared_interfaces/resource_shelter_interface.h`).
-
----
-
-## Folder Structure
-
-```text
-Smart_Disaster_Response/
-├── common/
-│   ├── communication/fifo_protocol.h
-│   ├── logging/event_logger.{h,cpp}
-│   └── shared_interfaces/resource_shelter_interface.h
-├── incident/
-│   ├── incident.{h,cpp}
-│   ├── incident_manager.{h,cpp}
-│   ├── scheduler.{h,cpp}
-│   ├── process_manager.{h,cpp}
-│   ├── incident_worker.cpp
-│   ├── fifo_manager.{h,cpp}
-│   ├── fifo_sender.cpp
-│   ├── fifo_receiver.cpp
-│   ├── signal_manager.{h,cpp}
-│   ├── thread_manager.{h,cpp}
-│   └── main.cpp
-├── fleet/
-│   ├── fleet.{h,cpp}
-│   ├── round_robin.{h,cpp}
-│   ├── sjf.{h,cpp}
-│   ├── dispatch_manager.{h,cpp}
-│   └── fleet_receiver.cpp
-├── gui/
-│   ├── main.cpp
-│   ├── chart_widgets.{h,cpp}
-│   └── fleet_panel.{h,cpp}
-├── data/
-│   ├── incidents.txt
-│   ├── vehicles.txt
-│   └── alerts.txt
-├── tests/
-│   ├── test_incident.cpp
-│   ├── test_fleet.cpp
-│   └── test_integration.cpp
-├── xv6/
-│   └── README.md
-└── Makefile
-```
+## 1. Technology Stack (Preserved & Extended)
+- **Core Language:** C++17 (`g++ -std=c++17 -Wall -Wextra -pthread`)
+- **GUI & Networking & Database:** Qt6 (`Qt6Widgets`, `Qt6Gui`, `Qt6Core`, `Qt6Network`, `Qt6Sql` + `QSQLITE` driver)
+- **OS Primitives:** POSIX `fork()`, `execl()`, `waitpid()`, `pipe()`, `mkfifo()`, `sigaction()`, `pthread`, `pthread_mutex_t`, `pthread_cond_t`, `sem_t`
+- **Persistence:** Backward-compatible text files (`data/incidents.txt`, `data/vehicles.txt`, `data/alerts.txt`) + SQLite database (`data/eoc.db` in WAL mode)
 
 ---
 
-## Prerequisites & Build Instructions
+## 2. Team Ownership & Git Branch Architecture
+
+- **`Tayyaba`** (`Tayyaba <tayyabaniazi506@gmail.com>` — GitHub: `tayyabaniazi`):
+  - Existing Incident Manager, FCFS & Priority Scheduling, Scheduling Experiments, `fork/exec/pipe/waitpid` worker, Named FIFO sender, `SIGUSR1`/`SIGINT` handling, `pthreads` + mutex + semaphores.
+  - **AI Emergency Intelligence Engine** (`ai/incident_intelligence.*`, `gui/ai_intelligence_panel.*`)
+  - **Real-Time Data Integration** (`integrations/external_data_service.*`, `gui/live_intel_panel.*`)
+  - **Live Emergency Command Map** (`gui/command_map_panel.*`)
+  - Core config & SQLite foundation (`common/config/env_config.*`, `common/database/eoc_database.*`)
+- **`natasha`** (`Natasha.h <Natashahassan888@gmail.com>` — GitHub: `natashahassan888`):
+  - Existing Fleet Dispatcher, Vehicle Management, Round Robin & SJF Scheduling, Named FIFO receiver (`fleet/dispatch_manager.*`, `fleet/fleet_receiver.cpp`, `gui/fleet_panel.*`).
+  - **AI Emergency Copilot** (`copilot/emergency_copilot.*`, `gui/copilot_panel.*`)
+  - **Multi-Agency Coordination** (`coordination/agency_coordinator.*`, `gui/coordination_panel.*`)
+  - **Centralised Notification Centre** (`notifications/notification_center.*`, `gui/notifications_panel.*`)
+  - **Authentication, RBAC & Audit Logs** (`security/auth_manager.*`, `gui/auth_admin_panel.*`)
+- **`Zille`** (Resource & Shelter Manager):
+  - **Not implemented or modified.** Only the abstract boundary `common/shared_interfaces/resource_shelter_interface.h` exists.
+- **`integration`**:
+  - Combined working build integrating `Tayyaba` + `natasha` across the 13-section EOC Qt6 GUI (`gui/main.cpp`).
+- **`main`**:
+  - Kept stable; updated only via approved Pull Request from `integration`.
+
+---
+
+## 3. Major Platform Features
+
+### Feature 1 — AI Emergency Intelligence Engine (`ai/`)
+- Natural-language extraction of emergency type, affected people, trapped/casualty indicators, immediate risks, required services, and missing details.
+- Live fleet availability checking (never recommends unavailable vehicles as available).
+- Explainability panel showing *what* was detected, *why*, influencing data, bounded confidence score, and missing information.
+- Duplicate report detection (text + location/coordinate + timestamp similarity) with **human-confirmed linking** (never auto-merges).
+- Escalation risk alerts (unassigned Critical/High incidents, regional clusters, delayed pending incidents, external hazard overlaps).
+- Human-in-the-loop approval (`Accepted`, `Modified`, `Rejected`) persisted in SQLite (`ai_assessments`).
+
+### Feature 2 — Real-Time Data Integration (`integrations/`)
+- **Public APIs (No Key Required):**
+  - **Open-Meteo Weather API** (`api.open-meteo.com`) — temperature, rainfall, wind, WMO storm codes.
+  - **Open-Meteo Flood API** (`flood-api.open-meteo.com`) — 3-day GloFAS river discharge forecast.
+  - **USGS Earthquake GeoJSON Feed** (`earthquake.usgs.gov`) — recent M2.5+ earthquakes with coordinates & magnitude.
+  - **OpenStreetMap Nominatim** (`nominatim.openstreetmap.org`) — rate-limited geocoding + verified local Pakistani city fallback.
+  - **OSRM Public Routing** (`router.project-osrm.org`) — driving distance/ETA & route geometry (with explicit notice when live traffic/road-closure APIs are not configured).
+- **Optional Credentialed APIs (Configured via Environment / `.env`):**
+  - `OPENWEATHER_API_KEY` (OpenWeatherMap severe alerts)
+  - `TOMTOM_API_KEY` (TomTom live traffic incidents & closures)
+  - `OPENAI_API_KEY` / `GEMINI_API_KEY` (optional external LLM augmentation)
+  - Unconfigured providers honestly report `NOT_CONFIGURED`.
+- Clearly distinguishes `LIVE`, `CACHED`, `NOT_CONFIGURED`, and `SIMULATED_DEMO` data modes.
+
+### Feature 3 — Live Emergency Command Map (`gui/command_map_panel.*`)
+- Interactive pan/zoom map using cached OpenStreetMap tiles (with automatic offline vector graticule fallback).
+- Displays color-coded Incidents (with zoom-based clustering), **Verified Emergency Facilities** (hospitals, Rescue 1122, fire stations), **Fleet Vehicles** (explicitly labelled as station/manual coordinates, not live GPS), and **External Hazard Layers**.
+- Severity/status/type filters, marker inspector, location search, and OSRM route calculation from the nearest verified facility.
+
+### Feature 4 — AI Emergency Copilot (`copilot/`)
+- Grounded natural-language queries ("Show me all critical incidents", "Which incidents have not been assigned a vehicle?", "Which incidents have been waiting the longest?", "Are there any active flood or weather warnings?", "Prepare a shift handover report").
+- Enforces user role and agency permissions; never invents records.
+- Prepares high-impact actions (e.g., vehicle dispatch) and requires explicit human confirmation + permission check before execution.
+- Persists per-user conversation history (`copilot_history`).
+
+### Feature 5 — Multi-Agency Coordination, RBAC & Audit Logs (`security/`, `coordination/`, `notifications/`)
+- **7 Roles:** `SUPER_ADMIN`, `EMERGENCY_COMMANDER`, `INCIDENT_MANAGER`, `FLEET_DISPATCHER`, `AGENCY_OPERATOR`, `ANALYST`, `VIEWER`.
+- Salted 5,000-round SHA-256 password hashing, account validation, enable/disable enforcement, session timeout, and agency-level scoping.
+- Seeded demo accounts (see login screen): `admin` / `Admin@1234`, `commander` / `Cmdr@1234`, `tayyaba` / `Tayyaba@123`, `natasha` / `Natasha@123`, `rescue_op` / `Rescue@123`, `analyst` / `Analyst@123`, `viewer` / `Viewer@123`.
+- Cross-agency incident sharing, agency acknowledgements, coordination timeline, immutable append-only `audit_logs`, and deduplicated `notifications`.
+
+---
+
+## 4. Database Schema (`data/eoc.db`)
+Managed automatically in SQLite WAL mode:
+- `ai_assessments`, `incident_links`, `external_intel_events`, `integration_health`
+- `agencies`, `users`, `audit_logs`, `incident_shares`, `coordination_timeline`, `notifications`, `copilot_history`
+
+---
+
+## 5. Build, Run & Testing Instructions
 
 ### Dependencies (Ubuntu / Debian)
 ```bash
 sudo apt-get update
-sudo apt-get install -y g++ make pkg-config qt6-base-dev
+sudo apt-get install -y g++ make pkg-config qt6-base-dev libqt6sql6-sqlite
 ```
 
-### Build Everything
+### Build All Binaries
 ```bash
-make all
+make clean && make all
 ```
-This compiles:
-- `disaster_gui` — Main Qt6 Emergency Operations Centre GUI
-- `incident_worker` — Child worker binary executed via `fork()` + `execl()`
-- `fleet_dispatcher` — Standalone Fleet Dispatcher Named FIFO receiver daemon
-- `fifo_sender` / `fifo_receiver` — Standalone CLI FIFO utilities
-- `incident_app` — CLI interface for Incident & Fleet management
 
-### Run Automated Tests
+### Run All 6 Test Suites
 ```bash
 make test
 ```
-Runs `tests/test_incident`, `tests/test_fleet`, and `tests/test_integration` using isolated temporary data files (`tests/tmp_*.txt`) so `data/` records are never overwritten.
+Executes:
+1. `./tests/test_incident` — Incident validation, FCFS/Priority/Experiments, `fork/exec/pipe/waitpid`, Named FIFO, `sigaction` signals, `pthreads` + mutex + semaphores.
+2. `./tests/test_fleet` — Vehicle CRUD/guards, Round Robin, SJF, `FleetDispatchManager` live Named FIFO receiver.
+3. `./tests/test_integration` — End-to-end OS IPC + Fleet dispatch workflow.
+4. `./tests/test_ai_and_intel` — Coordinates validation, AI assessment/explainability/duplicates/human approval, USGS/Open-Meteo/OSRM parsing & config checks.
+5. `./tests/test_natasha_platform` — RBAC, salted hashing, disabled accounts, cross-agency restrictions, notification deduplication, grounded Copilot.
+6. `./tests/test_eoc_workflows` — Full end-to-end Workflows A–D + OS IPC + audit logs.
 
 ### Run the Application
 ```bash
 make run
-# Optional: run standalone Fleet Dispatcher receiver in a second terminal:
+# Optional CLI auto-login for automated verification:
+./disaster_gui --login admin Admin@1234
+# Optional standalone Fleet FIFO daemon in a second terminal:
 ./fleet_dispatcher --sjf
 ```
-You can also enable the built-in Fleet FIFO Receiver directly inside the **Fleet & Dispatch** tab in `disaster_gui`.
 
 ---
 
-## Implementation & Testing Status
-
-- **Implemented & Tested:** Incident CRUD/validation/persistence, FCFS & Priority scheduling, `fork/exec/pipe/waitpid` worker, Named FIFO IPC (`/tmp/disaster_incident_fifo`), `sigaction` `SIGUSR1`/`SIGINT` handling, `pthreads` intake/processor with 2 MB stack + mutex + semaphores, Vehicle CRUD/guards/persistence, Round Robin & SJF scheduling, Fleet Dispatch Manager & waiting queue, X-vs-Y Scheduling Experiment, End-to-end integration test.
-- **Implemented & Build-Verified (Interactive Visual Run Pending User Desktop):** Qt6 Operations Centre GUI (`disaster_gui` builds cleanly and links all modules).
-- **Pending:** `xv6/` kernel extensions (`setincidentprio()`, `dispatchstat()`) — awaiting `xv6` source tree and `riscv64-unknown-elf-gcc` / `qemu-system-riscv64` toolchain.
+## 6. Known Limitations
+- **xv6 Kernel Extensions (`xv6/README.md`):** `xv6/` source tree and `riscv64-unknown-elf-gcc` / `qemu-system-riscv64` are not present in this environment (`setincidentprio()` and `dispatchstat()` remain pending).
+- **Live GPS & Live Traffic Closures:** Vehicle locations use station/manual coordinates unless GPS hardware is connected; live traffic closures require `TOMTOM_API_KEY`.
+- **External LLM Augmentation:** Runs a transparent local NLP/heuristic AI engine unless `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured.

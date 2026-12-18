@@ -78,6 +78,8 @@ std::vector<PlatformNotification> NotificationCenter::listNotifications(const st
         n.isRead = q.value(8).toInt() != 0;
         n.acknowledgedBy = q.value(9).toString().toStdString();
         n.createdAt = q.value(10).toString().toStdString();
+        if (n.category == "RESOURCES" &&
+            !AuthManager::instance().canAccessAgencyRecord(n.targetAgency)) continue;
         out.push_back(n);
     }
     return out;

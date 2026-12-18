@@ -1,11 +1,15 @@
 CXX := g++
 CXXFLAGS := -std=c++17 -Wall -Wextra -pthread -I.
-QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Gui Qt6Core)
-QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Gui Qt6Core)
+QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Gui Qt6Core Qt6Network Qt6Sql)
+QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Gui Qt6Core Qt6Network Qt6Sql)
 
 BUILD_DIR := build
 
-COMMON_SRCS := common/logging/event_logger.cpp
+COMMON_QT_SRCS := \
+	common/logging/event_logger.cpp \
+	common/config/env_config.cpp \
+	common/database/eoc_database.cpp
+
 INCIDENT_SRCS := \
 	incident/incident.cpp \
 	incident/incident_manager.cpp \
@@ -15,20 +19,39 @@ INCIDENT_SRCS := \
 	incident/signal_manager.cpp \
 	incident/thread_manager.cpp
 
+AI_SRCS := ai/incident_intelligence.cpp
+INTEL_SRCS := integrations/external_data_service.cpp
+
 FLEET_SRCS := \
 	fleet/fleet.cpp \
 	fleet/round_robin.cpp \
 	fleet/sjf.cpp \
 	fleet/dispatch_manager.cpp
 
+PLATFORM_SRCS := \
+	security/auth_manager.cpp \
+	notifications/notification_center.cpp \
+	coordination/agency_coordinator.cpp \
+	copilot/emergency_copilot.cpp
+
 GUI_SRCS := \
 	gui/chart_widgets.cpp \
 	gui/fleet_panel.cpp \
+	gui/ai_intelligence_panel.cpp \
+	gui/live_intel_panel.cpp \
+	gui/command_map_panel.cpp \
+	gui/copilot_panel.cpp \
+	gui/coordination_panel.cpp \
+	gui/notifications_panel.cpp \
+	gui/auth_admin_panel.cpp \
 	gui/main.cpp
 
-COMMON_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(COMMON_SRCS))
+COMMON_QT_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(COMMON_QT_SRCS))
 INCIDENT_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(INCIDENT_SRCS))
+AI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(AI_SRCS))
+INTEL_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(INTEL_SRCS))
 FLEET_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(FLEET_SRCS))
+PLATFORM_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(PLATFORM_SRCS))
 GUI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(GUI_SRCS))
 
 .PHONY: all clean test run
@@ -43,41 +66,54 @@ $(BUILD_DIR)/%.qt.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -fPIC -c $< -o $@
 
-disaster_gui: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) $(GUI_OBJS)
+disaster_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(GUI_OBJS)
 	$(CXX) $(CXXFLAGS) $^ $(QT_LIBS) -o $@
 
 incident_worker: incident/incident_worker.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-fifo_sender: $(COMMON_OBJS) $(INCIDENT_OBJS) incident/fifo_sender.cpp
+fifo_sender: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) incident/fifo_sender.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
 fifo_receiver: incident/fifo_receiver.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-fleet_dispatcher: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) fleet/fleet_receiver.cpp
+fleet_dispatcher: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) fleet/fleet_receiver.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-incident_app: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) incident/main.cpp
+incident_app: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) incident/main.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-tests/test_incident: $(COMMON_OBJS) $(INCIDENT_OBJS) tests/test_incident.cpp
+tests/test_incident: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) tests/test_incident.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-tests/test_fleet: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_fleet.cpp
+tests/test_fleet: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_fleet.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-tests/test_integration: $(COMMON_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_integration.cpp
+tests/test_integration: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) tests/test_integration.cpp
 	$(CXX) $(CXXFLAGS) $^ -o $@
 
-test: incident_worker tests/test_incident tests/test_fleet tests/test_integration
+tests/test_ai_and_intel: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) tests/test_ai_and_intel.cpp
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
+
+tests/test_natasha_platform: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) tests/test_natasha_platform.cpp
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
+
+tests/test_eoc_workflows: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) tests/test_eoc_workflows.cpp
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
+
+test: incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
 	./tests/test_incident
 	./tests/test_fleet
 	./tests/test_integration
+	./tests/test_ai_and_intel
+	./tests/test_natasha_platform
+	./tests/test_eoc_workflows
 
 run: all
 	./disaster_gui
 
 clean:
 	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
-	       tests/test_incident tests/test_fleet tests/test_integration tests/tmp_*.txt
+	       tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows \
+	       tests/tmp_*.txt tests/tmp_*.db*

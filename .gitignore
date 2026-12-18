@@ -5,6 +5,7 @@ build/
 bin/
 *.user
 .DS_Store
+.env
 
 # Local executables
 /disaster_app
@@ -18,11 +19,18 @@ bin/
 /tests/test_incident
 /tests/test_fleet
 /tests/test_integration
+/tests/test_ai_and_intel
+/tests/test_natasha_platform
+/tests/test_eoc_workflows
 
-# Runtime logs and temporary test outputs
+# Runtime logs, SQLite databases, and temporary test outputs
 data/system.log
+data/eoc.db
+data/eoc.db-wal
+data/eoc.db-shm
 tests/*.tmp
 tests/*.txt
+tests/*.db*
 
 # VS Code settings
 .vscode/

@@ -134,17 +134,17 @@ void loadAlerts() {
 QFrame* createKpiCard(const QString& titleText, const QString& accentHex, QLabel*& valueLabelOut) {
     QFrame* card = new QFrame;
     card->setStyleSheet(
-        "QFrame { background-color: #18243C; border: 1px solid #263754; border-radius: 10px; }"
+        "QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; }"
     );
     QVBoxLayout* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(14, 10, 14, 10);
-    lay->setSpacing(3);
+    lay->setContentsMargins(16, 12, 16, 12);
+    lay->setSpacing(4);
 
     QLabel* title = new QLabel(titleText);
-    title->setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: bold; border: none;");
+    title->setStyleSheet("color: #64748B; font-size: 10px; font-weight: 700; letter-spacing: 0.4px; border: none;");
 
     valueLabelOut = new QLabel("0");
-    valueLabelOut->setStyleSheet("color: " + accentHex + "; font-size: 24px; font-weight: bold; border: none;");
+    valueLabelOut->setStyleSheet("color: " + accentHex + "; font-size: 24px; font-weight: 700; border: none;");
 
     lay->addWidget(title);
     lay->addWidget(valueLabelOut);
@@ -157,11 +157,11 @@ QPushButton* createNavButton(const QString& text) {
     btn->setCursor(Qt::PointingHandCursor);
     btn->setStyleSheet(
         "QPushButton {"
-        "  background-color: transparent; color: #CBD5E1; font-size: 12px; font-weight: 500;"
-        "  text-align: left; padding: 8px 12px; border-radius: 7px; border: none;"
+        "  background-color: transparent; color: #475569; font-size: 12px; font-weight: 500;"
+        "  text-align: left; padding: 8px 12px; border-radius: 8px; border: none;"
         "}"
-        "QPushButton:hover { background-color: #1D2D49; color: #FFFFFF; }"
-        "QPushButton:checked { background-color: #0F766E; color: #FFFFFF; font-weight: bold; }"
+        "QPushButton:hover { background-color: #F1F5F9; color: #0F172A; }"
+        "QPushButton:checked { background-color: #2563EB; color: #FFFFFF; font-weight: 600; }"
     );
     return btn;
 }
@@ -170,9 +170,9 @@ QPushButton* createActionButton(const QString& text, const QString& bgHex) {
     QPushButton* btn = new QPushButton(text);
     btn->setCursor(Qt::PointingHandCursor);
     btn->setStyleSheet(
-        "QPushButton { background-color: " + bgHex + "; color: white; font-size: 12px; font-weight: bold;"
-        " padding: 7px 13px; border-radius: 6px; border: none; }"
-        "QPushButton:hover { background-color: #1E40AF; }"
+        "QPushButton { background-color: " + bgHex + "; color: #FFFFFF; font-size: 12px; font-weight: 600;"
+        " padding: 8px 14px; border-radius: 6px; border: none; }"
+        "QPushButton:hover { opacity: 0.92; }"
     );
     return btn;
 }
@@ -253,25 +253,28 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
 
     app.setStyleSheet(
-        "QWidget { font-family: 'Segoe UI', 'Ubuntu', sans-serif; color: #E2E8F0; }"
-        "QMainWindow, QDialog { background-color: #111A2E; }"
+        "QWidget { font-family: 'Inter', 'Segoe UI', 'Ubuntu', sans-serif; color: #1E293B; }"
+        "QMainWindow, QDialog { background-color: #F8FAFC; }"
         "QLineEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {"
-        "  background-color: #1A2742; color: #F8FAFC; border: 1px solid #334155;"
-        "  border-radius: 6px; padding: 6px 10px; selection-background-color: #0D9488;"
+        "  background-color: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1;"
+        "  border-radius: 6px; padding: 6px 10px; selection-background-color: #2563EB; selection-color: #FFFFFF;"
         "}"
-        "QComboBox QAbstractItemView { background-color: #1A2742; color: #F8FAFC; selection-background-color: #0D9488; }"
+        "QComboBox QAbstractItemView { background-color: #FFFFFF; color: #0F172A; selection-background-color: #2563EB; selection-color: #FFFFFF; }"
         "QTableWidget {"
-        "  background-color: #162238; alternate-background-color: #1B2942;"
-        "  color: #E2E8F0; gridline-color: #263754; border: 1px solid #263754; border-radius: 8px;"
+        "  background-color: #FFFFFF; alternate-background-color: #F8FAFC;"
+        "  color: #1E293B; gridline-color: #E2E8F0; border: 1px solid #E2E8F0; border-radius: 8px;"
         "}"
-        "QTableWidget::item:selected { background-color: #0F766E; color: white; }"
+        "QTableWidget::item:selected { background-color: #EFF6FF; color: #1D4ED8; }"
         "QHeaderView::section {"
-        "  background-color: #1E2E4A; color: #38BDB0; padding: 7px;"
-        "  border: none; border-bottom: 1px solid #2D4163; font-weight: bold; font-size: 11px;"
+        "  background-color: #F1F5F9; color: #475569; padding: 8px;"
+        "  border: none; border-bottom: 1px solid #E2E8F0; font-weight: 700; font-size: 11px;"
         "}"
-        "QMessageBox { background-color: #111A2E; }"
+        "QTabWidget::pane { border: 1px solid #E2E8F0; border-radius: 8px; background: #FFFFFF; }"
+        "QTabBar::tab { background: #F1F5F9; color: #64748B; padding: 8px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }"
+        "QTabBar::tab:selected { background: #2563EB; color: #FFFFFF; font-weight: 600; }"
+        "QMessageBox { background-color: #FFFFFF; }"
         "QMessageBox QPushButton, QDialogButtonBox QPushButton {"
-        "  background-color: #0D9488; color: white; padding: 7px 14px; border-radius: 5px; font-weight: bold;"
+        "  background-color: #2563EB; color: #FFFFFF; padding: 7px 14px; border-radius: 6px; font-weight: 600; border: none;"
         "}"
     );
 
@@ -321,16 +324,16 @@ int main(int argc, char* argv[]) {
 
     // ================= SIDEBAR (13 SECTIONS) =================
     QWidget* sidebar = new QWidget;
-    sidebar->setFixedWidth(240);
-    sidebar->setStyleSheet("background-color: #0B1220; border-right: 1px solid #1E293B;");
+    sidebar->setFixedWidth(235);
+    sidebar->setStyleSheet("background-color: #FFFFFF; border-right: 1px solid #E2E8F0;");
     QVBoxLayout* sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(12, 16, 12, 12);
-    sideLayout->setSpacing(4);
+    sideLayout->setContentsMargins(14, 18, 14, 14);
+    sideLayout->setSpacing(3);
 
-    QLabel* logo = new QLabel("DISASTER\nRESPONSE EOC");
-    logo->setStyleSheet("color: #38BDB0; font-size: 18px; font-weight: bold;");
-    QLabel* subLogo = new QLabel("AI & Linux OS Command Suite");
-    subLogo->setStyleSheet("color: #64748B; font-size: 11px; margin-bottom: 8px;");
+    QLabel* logo = new QLabel("DISASTER EOC");
+    logo->setStyleSheet("color: #2563EB; font-size: 18px; font-weight: 800; letter-spacing: 0.4px;");
+    QLabel* subLogo = new QLabel("Emergency Operations Platform");
+    subLogo->setStyleSheet("color: #64748B; font-size: 11px; margin-bottom: 10px;");
 
     QPushButton* nav0 = createNavButton("  1. Overview Dashboard");
     QPushButton* nav1 = createNavButton("  2. Incident Management");
@@ -364,25 +367,25 @@ int main(int argc, char* argv[]) {
 
     // ================= MAIN CONTENT =================
     QWidget* mainContainer = new QWidget;
-    mainContainer->setStyleSheet("background-color: #111A2E;");
+    mainContainer->setStyleSheet("background-color: #F8FAFC;");
     QVBoxLayout* mainCol = new QVBoxLayout(mainContainer);
-    mainCol->setContentsMargins(20, 14, 20, 14);
-    mainCol->setSpacing(12);
+    mainCol->setContentsMargins(24, 18, 24, 18);
+    mainCol->setSpacing(14);
 
     QHBoxLayout* topBar = new QHBoxLayout;
     QLabel* pageHeading = new QLabel("Overview Dashboard");
-    pageHeading->setStyleSheet("color: #F8FAFC; font-size: 20px; font-weight: bold;");
+    pageHeading->setStyleSheet("color: #0F172A; font-size: 20px; font-weight: 700;");
     QLabel* operatorPill = new QLabel;
     operatorPill->setStyleSheet(
-        "background-color: #1E293B; color: #38BDB0; font-size: 11px; font-weight: bold;"
+        "background-color: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; font-size: 11px; font-weight: 600;"
         "padding: 6px 12px; border-radius: 12px;"
     );
     QLabel* notifPill = new QLabel("Unread: 0");
     notifPill->setStyleSheet(
-        "background-color: #422006; color: #FBBF24; font-size: 11px; font-weight: bold;"
+        "background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; font-size: 11px; font-weight: 600;"
         "padding: 6px 12px; border-radius: 12px;"
     );
-    QPushButton* logoutBtn = createActionButton("Logout / Switch", "#334155");
+    QPushButton* logoutBtn = createActionButton("Switch User", "#64748B");
 
     topBar->addWidget(pageHeading);
     topBar->addStretch();
@@ -459,7 +462,7 @@ int main(int argc, char* argv[]) {
     dashLay->addWidget(dashTable, 1);
 
     QFrame* noticeBox = new QFrame;
-    noticeBox->setStyleSheet("background-color: #2E1D2B; border: 1px solid #7F1D1D; border-radius: 8px;");
+    noticeBox->setStyleSheet("background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 4px;");
     QVBoxLayout* noticeLay = new QVBoxLayout(noticeBox);
     QLabel* noticeText = new QLabel("Emergency Operations Centre ready.");
     noticeText->setWordWrap(true);

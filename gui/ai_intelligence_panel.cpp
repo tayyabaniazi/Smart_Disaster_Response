@@ -99,15 +99,15 @@ AiIntelligencePanel::AiIntelligencePanel(std::function<void()> onDataChanged,
     summaryHeader_ = new QLabel("Select an incident to inspect AI assessment & explainability.");
     summaryHeader_->setWordWrap(true);
     summaryHeader_->setStyleSheet(
-        "background-color: #18243C; border: 1px solid #263754; border-radius: 8px; padding: 10px; "
-        "color: #38BDB0; font-weight: bold;"
+        "background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px; "
+        "color: #2563EB; font-weight: bold;"
     );
     rightLay->addWidget(summaryHeader_);
 
     explanationBox_ = new QTextEdit;
     explanationBox_->setReadOnly(true);
     explanationBox_->setStyleSheet(
-        "background-color: #141F35; border: 1px solid #263754; border-radius: 8px; padding: 8px; color: #E2E8F0;"
+        "background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px; color: #1E293B;"
     );
     rightLay->addWidget(explanationBox_, 2);
 

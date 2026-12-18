@@ -76,7 +76,7 @@ LiveIntelPanel::LiveIntelPanel(ExternalDataService* extService,
         "External feeds clearly distinguish LIVE API data, CACHED records, NOT_CONFIGURED API-key providers, and SIMULATED_DEMO drills."
     );
     statusBanner_->setWordWrap(true);
-    statusBanner_->setStyleSheet("background-color: #18243C; padding: 8px; border-radius: 6px; color: #93C5FD;");
+    statusBanner_->setStyleSheet("background-color: #EFF6FF; border: 1px solid #BFDBFE; padding: 9px; border-radius: 6px; color: #1E40AF;");
     root->addWidget(statusBanner_);
 
     QSplitter* split = new QSplitter(Qt::Vertical);

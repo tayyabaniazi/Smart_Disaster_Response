@@ -29,12 +29,15 @@ FLEET_SRCS := \
 	fleet/dispatch_manager.cpp
 
 PLATFORM_SRCS := \
+	resources/banker.cpp \
+	resources/manager.cpp \
 	security/auth_manager.cpp \
 	notifications/notification_center.cpp \
 	coordination/agency_coordinator.cpp \
 	copilot/emergency_copilot.cpp
 
 GUI_SRCS := \
+	gui/resource_panel.cpp \
 	gui/chart_widgets.cpp \
 	gui/fleet_panel.cpp \
 	gui/ai_intelligence_panel.cpp \
@@ -102,13 +105,25 @@ tests/test_natasha_platform: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDE
 tests/test_eoc_workflows: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) tests/test_eoc_workflows.cpp
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
 
-test: incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
+tests/test_banker: $(BUILD_DIR)/resources/banker.qt.o tests/test_banker.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+tests/test_resources: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/command_map_panel.qt.o tests/test_resources.cpp
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
+
+tests/test_resource_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/resource_panel.qt.o tests/test_resource_gui.cpp
+	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
+
+test: tests/test_resource_gui tests/test_banker tests/test_resources incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
 	./tests/test_incident
 	./tests/test_fleet
 	./tests/test_integration
 	./tests/test_ai_and_intel
 	./tests/test_natasha_platform
 	./tests/test_eoc_workflows
+	./tests/test_banker
+	./tests/test_resources
+	QT_QPA_PLATFORM=offscreen timeout 45 ./tests/test_resource_gui
 
 run: all
 	./disaster_gui
@@ -116,4 +131,4 @@ run: all
 clean:
 	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
 	       tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows \
-	       tests/tmp_*.txt tests/tmp_*.db*
+	       tests/test_banker tests/test_resources tests/test_resource_gui tests/tmp_*.txt tests/tmp_*.db*

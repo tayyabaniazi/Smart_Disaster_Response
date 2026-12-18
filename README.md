@@ -30,9 +30,9 @@ An advanced, modular Linux Emergency Operations Centre (EOC) platform that combi
   - **Centralised Notification Centre** (`notifications/notification_center.*`, `gui/notifications_panel.*`)
   - **Authentication, RBAC & Audit Logs** (`security/auth_manager.*`, `gui/auth_admin_panel.*`)
 - **`Zille`** (Resource & Shelter Manager):
-  - **Not implemented or modified.** Only the abstract boundary `common/shared_interfaces/resource_shelter_interface.h` exists.
+  - Inventory, shelter occupancy, incident supply requests, safe approvals, allocation graph and deliveries in `resources/` and `gui/resource_panel.*`. See the [operator and algorithm guide](resources/README.md).
 - **`integration`**:
-  - Combined working build integrating `Tayyaba` + `natasha` across the 13-section EOC Qt6 GUI (`gui/main.cpp`).
+  - Combined baseline for the local 14-section Qt6 GUI.
 - **`main`**:
   - Kept stable; updated only via approved Pull Request from `integration`.
 
@@ -71,18 +71,23 @@ An advanced, modular Linux Emergency Operations Centre (EOC) platform that combi
 - Grounded natural-language queries ("Show me all critical incidents", "Which incidents have not been assigned a vehicle?", "Which incidents have been waiting the longest?", "Are there any active flood or weather warnings?", "Prepare a shift handover report").
 - Enforces user role and agency permissions; never invents records.
 - Prepares high-impact actions (e.g., vehicle dispatch) and requires explicit human confirmation + permission check before execution.
-- Persists per-user conversation history (`copilot_history`).
+- Persists general per-user conversation history (`copilot_history`). Scoped stock and shelter answers stay in the current session.
 
 ### Feature 5 — Multi-Agency Coordination, RBAC & Audit Logs (`security/`, `coordination/`, `notifications/`)
-- **7 Roles:** `SUPER_ADMIN`, `EMERGENCY_COMMANDER`, `INCIDENT_MANAGER`, `FLEET_DISPATCHER`, `AGENCY_OPERATOR`, `ANALYST`, `VIEWER`.
+- **9 Roles:** `SUPER_ADMIN`, `EMERGENCY_COMMANDER`, `INCIDENT_MANAGER`, `FLEET_DISPATCHER`, `AGENCY_OPERATOR`, `ANALYST`, `VIEWER`, `RESOURCE_MANAGER`, `SHELTER_MANAGER`.
 - Salted 5,000-round SHA-256 password hashing, account validation, enable/disable enforcement, session timeout, and agency-level scoping.
 - Seeded demo accounts (see login screen): `admin` / `Admin@1234`, `commander` / `Cmdr@1234`, `tayyaba` / `Tayyaba@123`, `natasha` / `Natasha@123`, `rescue_op` / `Rescue@123`, `analyst` / `Analyst@123`, `viewer` / `Viewer@123`.
 - Cross-agency incident sharing, agency acknowledgements, coordination timeline, immutable append-only `audit_logs`, and deduplicated `notifications`.
 
 ---
 
+## Resource & Shelter Management
+
+Open **14. Resources & Shelters** after signing in. An administrator can create the two manager roles under User & Role Management. Use Inventory and Shelters to register records for the same agency. Request supplies from a shelter or a selected incident, inspect the proposal and approve with a commander account. See the [worked example, permissions and delivery workflow](resources/README.md).
+
 ## 4. Database Schema (`data/eoc.db`)
 Managed automatically in SQLite WAL mode:
+- `rs_stock`, `rs_shelters`, `rs_requests`, `rs_lines`, `rs_history`
 - `ai_assessments`, `incident_links`, `external_intel_events`, `integration_health`
 - `agencies`, `users`, `audit_logs`, `incident_shares`, `coordination_timeline`, `notifications`, `copilot_history`
 
@@ -101,7 +106,7 @@ sudo apt-get install -y g++ make pkg-config qt6-base-dev libqt6sql6-sqlite
 make clean && make all
 ```
 
-### Run All 6 Test Suites
+### Run All 9 Test Suites
 ```bash
 make test
 ```
@@ -112,6 +117,10 @@ Executes:
 4. `./tests/test_ai_and_intel` — Coordinates validation, AI assessment/explainability/duplicates/human approval, USGS/Open-Meteo/OSRM parsing & config checks.
 5. `./tests/test_natasha_platform` — RBAC, salted hashing, disabled accounts, cross-agency restrictions, notification deduplication, grounded Copilot.
 6. `./tests/test_eoc_workflows` — Full end-to-end Workflows A–D + OS IPC + audit logs.
+
+7. `./tests/test_banker` — multi-resource safety, rollback, cycles and deadlock.
+8. `./tests/test_resources` — database, access controls, allocation lifecycle, concurrent occupancy, incidents, map, Copilot and Fleet.
+9. `QT_QPA_PLATFORM=offscreen ./tests/test_resource_gui` — Qt validation, controls, tables and graph updates.
 
 ### Run the Application
 ```bash
@@ -125,6 +134,6 @@ make run
 ---
 
 ## 6. Known Limitations
-- **xv6 Kernel Extensions (`xv6/README.md`):** `xv6/` source tree and `riscv64-unknown-elf-gcc` / `qemu-system-riscv64` are not present in this environment (`setincidentprio()` and `dispatchstat()` remain pending).
+- **xv6 Kernel Extensions (`xv6/README.md`):** `xv6/` source tree and `riscv64-unknown-elf-gcc` / `qemu-system-riscv64` are not present in this environment (`setincidentprio()`, `dispatchstat()` and `setreslimit()` remain pending).
 - **Live GPS & Live Traffic Closures:** Vehicle locations use station/manual coordinates unless GPS hardware is connected; live traffic closures require `TOMTOM_API_KEY`.
 - **External LLM Augmentation:** Runs a transparent local NLP/heuristic AI engine unless `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured.

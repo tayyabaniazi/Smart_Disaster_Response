@@ -34,3 +34,6 @@ tests/*.db*
 
 # VS Code settings
 .vscode/
+/tests/test_banker
+/tests/test_resources
+/tests/test_resource_gui

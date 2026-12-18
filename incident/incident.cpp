@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -61,7 +62,14 @@ void saveIncidentsLocked() {
              << fixed << setprecision(2) << incidents[i].waitingTimeSec << " "
              << fixed << setprecision(2) << incidents[i].turnaroundTimeSec << " "
              << incidents[i].estimatedBurstSec << " "
-             << quoted(incidents[i].registrationTime) << "\n";
+             << quoted(incidents[i].registrationTime) << " "
+             << fixed << setprecision(5) << incidents[i].latitude << " "
+             << fixed << setprecision(5) << incidents[i].longitude << " "
+             << (incidents[i].hasCoordinates ? 1 : 0) << " "
+             << incidents[i].affectedPeople << " "
+             << (incidents[i].casualtiesReported ? 1 : 0) << " "
+             << quoted(incidents[i].agencyId.empty() ? string("EOC_CENTRAL") : incidents[i].agencyId) << " "
+             << incidents[i].duplicateOfId << "\n";
     }
 }
 }  // namespace
@@ -95,25 +103,52 @@ string getStatusName(Status status) {
     }
 }
 
+bool validateCoordinates(double lat, double lon, string& errorOut) {
+    if (std::isnan(lat) || std::isnan(lon) || lat < -90.0 || lat > 90.0 || lon < -180.0 || lon > 180.0) {
+        errorOut = "Coordinates must have latitude in [-90, 90] and longitude in [-180, 180].";
+        return false;
+    }
+    return true;
+}
+
 bool validateIncidentInput(const string& type,
                            const string& location,
                            const string& description,
                            int priorityVal,
                            string& errorOut) {
-    if (trimCopy(type).empty()) {
-        errorOut = "Incident type cannot be empty.";
+    string t = trimCopy(type);
+    string l = trimCopy(location);
+    string d = trimCopy(description);
+
+    if (t.empty() || t.size() > 100) {
+        errorOut = "Incident type is required (1-100 characters).";
         return false;
     }
-    if (trimCopy(location).empty()) {
-        errorOut = "Incident location cannot be empty.";
+    if (l.empty() || l.size() > 160) {
+        errorOut = "Incident location is required (1-160 characters).";
         return false;
     }
-    if (trimCopy(description).empty()) {
-        errorOut = "Incident description cannot be empty.";
+    if (d.size() < 3 || d.size() > 2000) {
+        errorOut = "Incident description must be between 3 and 2000 characters.";
         return false;
     }
     if (priorityVal < 1 || priorityVal > 4) {
         errorOut = "Priority must be between 1 (Critical) and 4 (Low).";
+        return false;
+    }
+    return true;
+}
+
+bool validateIncidentExtended(const Incident& item, string& errorOut) {
+    if (!validateIncidentInput(item.type, item.location, item.description,
+                               static_cast<int>(item.priority), errorOut)) {
+        return false;
+    }
+    if (item.hasCoordinates && !validateCoordinates(item.latitude, item.longitude, errorOut)) {
+        return false;
+    }
+    if (item.affectedPeople < 0 || item.affectedPeople > 1000000) {
+        errorOut = "Affected people count must be between 0 and 1,000,000.";
         return false;
     }
     return true;
@@ -229,8 +264,7 @@ bool getIncidentById(int id, Incident& outIncident) {
 
 bool addIncidentRecord(const Incident& item, int* assignedIdOut) {
     string err;
-    if (!validateIncidentInput(item.type, item.location, item.description,
-                               static_cast<int>(item.priority), err)) {
+    if (!validateIncidentExtended(item, err)) {
         EventLogger::instance().log("INCIDENT", "WARN", "Rejected invalid incident: " + err);
         return false;
     }
@@ -245,9 +279,7 @@ bool addIncidentRecord(const Incident& item, int* assignedIdOut) {
 
         int maxId = 0;
         for (int i = 0; i < incidentCount; i++) {
-            if (incidents[i].id > maxId) {
-                maxId = incidents[i].id;
-            }
+            if (incidents[i].id > maxId) maxId = incidents[i].id;
         }
 
         savedItem = item;
@@ -256,6 +288,7 @@ bool addIncidentRecord(const Incident& item, int* assignedIdOut) {
         savedItem.description = trimCopy(item.description);
         savedItem.id = maxId + 1;
         savedItem.status = PENDING;
+        if (savedItem.agencyId.empty()) savedItem.agencyId = "EOC_CENTRAL";
 
         if (savedItem.registrationEpoch <= 0) {
             savedItem.registrationEpoch = currentEpochSec();
@@ -271,9 +304,7 @@ bool addIncidentRecord(const Incident& item, int* assignedIdOut) {
         saveIncidentsLocked();
     }
 
-    if (assignedIdOut) {
-        *assignedIdOut = savedItem.id;
-    }
+    if (assignedIdOut) *assignedIdOut = savedItem.id;
 
     EventLogger::instance().log(
         "INCIDENT", "INFO",
@@ -301,9 +332,7 @@ bool updateIncidentStatusById(int id, Status status) {
                             static_cast<double>(std::max<long long>(0, now - incidents[i].registrationEpoch));
                     }
                 } else if (status == RESOLVED) {
-                    if (incidents[i].startEpoch == 0) {
-                        incidents[i].startEpoch = now;
-                    }
+                    if (incidents[i].startEpoch == 0) incidents[i].startEpoch = now;
                     incidents[i].completionEpoch = now;
                     if (incidents[i].registrationEpoch > 0) {
                         incidents[i].turnaroundTimeSec =
@@ -319,10 +348,69 @@ bool updateIncidentStatusById(int id, Status status) {
         }
     }
 
-    if (found) {
-        EventLogger::instance().log("INCIDENT", "INFO", logMsg);
-    }
+    if (found) EventLogger::instance().log("INCIDENT", "INFO", logMsg);
     return found;
+}
+
+bool updateIncidentPriorityById(int id, Priority newPriority) {
+    if (static_cast<int>(newPriority) < 1 || static_cast<int>(newPriority) > 4) return false;
+    std::lock_guard<std::mutex> lock(gIncidentsMutex);
+    for (int i = 0; i < incidentCount; i++) {
+        if (incidents[i].id == id) {
+            incidents[i].priority = newPriority;
+            saveIncidentsLocked();
+            EventLogger::instance().log("INCIDENT", "INFO",
+                                        "Incident #" + to_string(id) + " priority updated to " + getPriorityName(newPriority));
+            return true;
+        }
+    }
+    return false;
+}
+
+bool updateIncidentCoordinatesById(int id, double lat, double lon) {
+    string err;
+    if (!validateCoordinates(lat, lon, err)) return false;
+    std::lock_guard<std::mutex> lock(gIncidentsMutex);
+    for (int i = 0; i < incidentCount; i++) {
+        if (incidents[i].id == id) {
+            incidents[i].latitude = lat;
+            incidents[i].longitude = lon;
+            incidents[i].hasCoordinates = true;
+            saveIncidentsLocked();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool updateIncidentAgencyById(int id, const string& agencyId) {
+    if (trimCopy(agencyId).empty()) return false;
+    std::lock_guard<std::mutex> lock(gIncidentsMutex);
+    for (int i = 0; i < incidentCount; i++) {
+        if (incidents[i].id == id) {
+            incidents[i].agencyId = trimCopy(agencyId);
+            saveIncidentsLocked();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool linkDuplicateIncident(int duplicateId, int primaryId) {
+    if (duplicateId <= 0 || primaryId <= 0 || duplicateId == primaryId) return false;
+    std::lock_guard<std::mutex> lock(gIncidentsMutex);
+    bool primaryExists = false;
+    int dupIdx = -1;
+    for (int i = 0; i < incidentCount; i++) {
+        if (incidents[i].id == primaryId) primaryExists = true;
+        if (incidents[i].id == duplicateId) dupIdx = i;
+    }
+    if (!primaryExists || dupIdx == -1) return false;
+    incidents[dupIdx].duplicateOfId = primaryId;
+    saveIncidentsLocked();
+    EventLogger::instance().log("INCIDENT", "INFO",
+                                "Linked Incident #" + to_string(duplicateId) + " as related/duplicate of #" + to_string(primaryId));
+    return true;
 }
 
 bool completeIncidentById(int id, string* errorOut) {
@@ -401,7 +489,6 @@ void loadIncidents() {
         item.status = static_cast<Status>(status);
         item.estimatedBurstSec = defaultBurstForPriority(item.priority);
 
-        // Optional extended fields (backward compatible with legacy 6-field files)
         long long regEpoch = 0, startEp = 0, compEp = 0;
         double waitSec = 0.0, turnSec = 0.0;
         int burst = item.estimatedBurstSec;
@@ -419,13 +506,24 @@ void loadIncidents() {
                 row >> quoted(regStr);
                 item.registrationTime = regStr;
             }
+            double lat = 0.0, lon = 0.0;
+            int hasCoord = 0, aff = 0, cas = 0, dupId = 0;
+            string ag;
+            if (row >> lat >> lon >> hasCoord >> aff >> cas >> quoted(ag) >> dupId) {
+                item.latitude = lat;
+                item.longitude = lon;
+                item.hasCoordinates = (hasCoord != 0);
+                item.affectedPeople = std::max(0, aff);
+                item.casualtiesReported = (cas != 0);
+                item.agencyId = ag.empty() ? "EOC_CENTRAL" : ag;
+                item.duplicateOfId = dupId;
+            }
         }
 
         if (item.registrationTime.empty()) {
             item.registrationTime = item.registrationEpoch > 0 ? formatEpoch(item.registrationEpoch) : "Legacy Record";
         }
 
-        // Prevent duplicate IDs
         bool dup = false;
         for (int i = 0; i < incidentCount; i++) {
             if (incidents[i].id == item.id) {

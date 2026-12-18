@@ -127,6 +127,15 @@ CopilotPanel::CopilotPanel(std::function<void()> onDataChanged,
 }
 
 void CopilotPanel::refreshContextIncidents() {
+    int user = AuthManager::instance().currentUser().id;
+    if (sessionUser_ && sessionUser_ != user) {
+        chatLog_->clear();
+        promptInput_->clear();
+        lastPreparedAction_ = {};
+        preparedActionLabel_->clear();
+        executeActionBtn_->setEnabled(false);
+    }
+    sessionUser_ = user;
     int prev = contextIncidentCombo_->currentData().toInt();
     contextIncidentCombo_->clear();
     contextIncidentCombo_->addItem("Global Situation", 0);
@@ -150,7 +159,7 @@ void CopilotPanel::submitPrompt(const QString& prompt) {
     auto resp = EmergencyCopilot::instance().ask(prompt.toStdString(), ctxId, ext);
 
     chatLog_->append("\nYOU: " + prompt);
-    chatLog_->append(QString::fromStdString(resp.answerText));
+    chatLog_->append(QString::fromStdString(resp.answerText).toHtmlEscaped().replace("\n", "<br>"));
     chatLog_->append("Sources: " + QString::fromStdString([&]() {
         std::string s;
         for (size_t i = 0; i < resp.dataSourcesUsed.size(); i++) {

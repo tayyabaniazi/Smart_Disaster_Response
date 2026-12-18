@@ -62,6 +62,7 @@
 #include "coordination_panel.h"
 #include "copilot_panel.h"
 #include "fleet_panel.h"
+#include "resource_panel.h"
 #include "live_intel_panel.h"
 #include "notifications_panel.h"
 
@@ -280,6 +281,11 @@ int main(int argc, char* argv[]) {
     EocDatabase::instance().initialize(dbPath);
     AuthManager::instance().initialize(dbPath);
 
+    try {
+        relief::Manager::initialize();
+    } catch (const std::exception& e) {
+        QMessageBox::warning(nullptr, "Resource database unavailable", e.what());
+    }
     setupSignalHandlers();
     loadIncidents();
     loadVehicles();
@@ -319,7 +325,7 @@ int main(int argc, char* argv[]) {
     rootLayout->setContentsMargins(0, 0, 0, 0);
     rootLayout->setSpacing(0);
 
-    // ================= SIDEBAR (13 SECTIONS) =================
+    // ================= SIDEBAR (14 SECTIONS) =================
     QWidget* sidebar = new QWidget;
     sidebar->setFixedWidth(240);
     sidebar->setStyleSheet("background-color: #0B1220; border-right: 1px solid #1E293B;");
@@ -346,8 +352,9 @@ int main(int argc, char* argv[]) {
     QPushButton* nav11 = createNavButton(" 12. System Health & OS");
     QPushButton* nav12 = createNavButton(" 13. Settings");
 
+    QPushButton* nav13 = createNavButton(" 14. Resources && Shelters");
     std::vector<QPushButton*> navButtons = {
-        nav0, nav1, nav2, nav3, nav4, nav5, nav6, nav7, nav8, nav9, nav10, nav11, nav12
+        nav0, nav1, nav2, nav3, nav4, nav5, nav6, nav7, nav8, nav9, nav10, nav11, nav12, nav13
     };
     nav0->setChecked(true);
 
@@ -522,6 +529,8 @@ int main(int argc, char* argv[]) {
     incSplit->setStretchFactor(0, 3);
     incSplit->setStretchFactor(1, 1);
     incTabLay->addWidget(incSplit);
+    auto supplyBtn = createActionButton("Request supplies for selected incident", "#0F766E");
+    incTabLay->addWidget(supplyBtn);
     incTabs->addTab(incTab, "Incident Queue & Triage");
 
     // Alerts Sub-tab (preserved)
@@ -554,6 +563,7 @@ int main(int argc, char* argv[]) {
     CommandMapPanel* mapPanel = nullptr;
     CopilotPanel* copilotPanel = nullptr;
     FleetPanel* fleetPanel = nullptr;
+    ResourcePanel* resources = nullptr;
     CoordinationPanel* coordPanel = nullptr;
     NotificationsPanel* notifPanel = nullptr;
     AuthAdminPanel* authPanel = nullptr;
@@ -577,7 +587,10 @@ int main(int argc, char* argv[]) {
     // =========================================================================
     // SHARED REFRESH LOGIC
     // =========================================================================
+    std::function<void()> refreshIncidentDetail;
     auto refreshAll = [&]() {
+        if (resources) resources->refresh();
+        supplyBtn->setEnabled(AuthManager::instance().hasPermission("request_supplies"));
         auto curUser = AuthManager::instance().currentUser();
         operatorPill->setText(
             QString("%1 (%2 @ %3)")
@@ -698,6 +711,8 @@ int main(int argc, char* argv[]) {
             incTable->setItem(i, 7, new QTableWidgetItem(QString::number(inc.estimatedBurstSec)));
         }
         incTable->setSortingEnabled(true);
+
+        if (refreshIncidentDetail) refreshIncidentDetail();
 
         // Alerts Table
         QString af = alertFilter->currentText();
@@ -995,6 +1010,8 @@ int main(int argc, char* argv[]) {
     styleTable(settingsProvidersTable);
     setLay->addWidget(settingsProvidersTable, 1);
     stack->addWidget(settingsPage);  // Index 12
+    resources = new ResourcePanel(fleetPanel->dispatchManager(), refreshAll);
+    stack->addWidget(resources);  // Index 13
 
     // =========================================================================
     // NAVIGATION & CONNECTIONS
@@ -1009,7 +1026,7 @@ int main(int argc, char* argv[]) {
                 return;
             }
             for (auto* b : navButtons) b->setChecked(b == btn);
-            pageHeading->setText(btn->text().trimmed());
+            pageHeading->setText(idx == 13 ? "Resource & Shelter Management" : btn->text().trimmed());
             stack->setCurrentIndex(static_cast<int>(idx));
             refreshAll();
         });
@@ -1261,7 +1278,16 @@ int main(int argc, char* argv[]) {
     QObject::connect(incSearch, &QLineEdit::textChanged, [&](const QString&) { refreshAll(); });
     QObject::connect(incPrioFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
     QObject::connect(incStatusFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
-    QObject::connect(incTable, &QTableWidget::itemSelectionChanged, [&]() {
+    QObject::connect(supplyBtn, &QPushButton::clicked, [&]() {
+        int id = getSelectedIdFromTable(incTable);
+        if (id <= 0) {
+            QMessageBox::information(&window, "Supplies", "Select an open incident first.");
+            return;
+        }
+        nav13->click();
+        resources->request(id);
+    });
+    refreshIncidentDetail = [&]() {
         int id = getSelectedIdFromTable(incTable);
         Incident inc;
         if (id > 0 && getIncidentById(id, inc)) {
@@ -1272,9 +1298,13 @@ int main(int argc, char* argv[]) {
                          QString::fromStdString(inc.agencyId), QString::fromStdString(inc.location))
                     .arg(inc.hasCoordinates ? QString(" (%1, %2)").arg(inc.latitude, 0, 'f', 4).arg(inc.longitude, 0, 'f', 4) : "")
                     .arg(QString::fromStdString(inc.description))
+                + "<br>" + resources->summary(id).toHtmlEscaped().replace("\n", "<br>")
             );
+        } else {
+            detailBody->setText("Select an incident to inspect its details and supply requests.");
         }
-    });
+    };
+    QObject::connect(incTable, &QTableWidget::itemSelectionChanged, refreshIncidentDetail);
 
     // Alerts tab actions
     QObject::connect(alertFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
@@ -1438,6 +1468,8 @@ int main(int argc, char* argv[]) {
     });
     liveTimer->start(1200);
 
+    try { relief::Manager::refreshAlerts(); }
+    catch (const std::exception& e) { qWarning("%s", e.what()); }
     refreshAll();
     window.show();
     int rc = app.exec();

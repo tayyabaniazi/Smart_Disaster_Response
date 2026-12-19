@@ -6,7 +6,7 @@ A Linux-based emergency response and rescue coordination system developed using 
 
 1. Emergency Incident Manager - Tayyaba
 2. Rescue Fleet Dispatcher - Natasha
-3. Resource and Shelter Manager - Independent Module
+3. Resource and Shelter Manager - Zill E Hasnain
 
 ## Operating System Concepts
 

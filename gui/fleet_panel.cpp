@@ -1,4 +1,6 @@
 #include "fleet_panel.h"
+#include "../resources/manager.h"
+#include <algorithm>
 #include "../fleet/fleet.h"
 #include "../fleet/round_robin.h"
 #include "../fleet/sjf.h"
@@ -381,6 +383,21 @@ void FleetPanel::refresh() {
     }
 
     auto hist = dispatchManager_.getDispatchHistory();
+    // Supply destinations and manifests inherit the shelter agency's scope.
+    const std::string prefix = "Supply delivery #";
+    auto supply = [&](const auto& r) { return r.incidentType.rfind(prefix, 0) == 0; };
+    if (std::any_of(hist.begin(), hist.end(), supply)) {
+        relief::Snapshot permitted;
+        try { permitted = relief::Manager::read(); }
+        catch (const std::exception&) { /* Hide supply tickets if access cannot be verified. */ }
+        hist.erase(std::remove_if(hist.begin(), hist.end(), [&](auto& r) {
+            if (!supply(r)) return false;
+            int id = QString::fromStdString(r.incidentType.substr(prefix.size())).toInt();
+            if (!permitted.orders.contains(id)) return true;
+            r.notes += " • " + permitted.orders.value(id).manifest().toStdString();
+            return false;
+        }), hist.end());
+    }
     dispatchHistoryTable_->setRowCount(static_cast<int>(hist.size()));
     for (int i = 0; i < static_cast<int>(hist.size()); i++) {
         const auto& d = hist[hist.size() - 1 - i];

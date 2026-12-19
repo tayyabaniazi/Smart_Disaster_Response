@@ -46,6 +46,7 @@ public:
     void setRoutePolyline(const RouteIntelligenceResult& route);
     void setOnMarkerSelected(std::function<void(const MapCanvasMarker&)> cb);
     void rebuildMarkers();
+    static std::vector<VerifiedFacility> reliefLocations();
 
     static std::vector<VerifiedFacility> getVerifiedFacilities();
 
@@ -82,6 +83,7 @@ private:
     bool showHazards_ = true;
 
     RouteIntelligenceResult activeRoute_;
+    std::vector<VerifiedFacility> reliefSites_;
     std::vector<MapCanvasMarker> renderedMarkers_;
     std::function<void(const MapCanvasMarker&)> onMarkerSelected_;
 };
@@ -104,6 +106,7 @@ private:
     QCheckBox* layerHazards_ = nullptr;
     QTextEdit* inspector_ = nullptr;
     QLabel* routeStatusLabel_ = nullptr;
+    int inspectorUser_ = 0;
     int selectedIncidentId_ = 0;
 };
 

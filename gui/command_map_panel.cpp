@@ -1,4 +1,6 @@
 #include "command_map_panel.h"
+#include "../resources/manager.h"
+#include "../security/auth_manager.h"
 #include "../ai/incident_intelligence.h"
 #include "../fleet/fleet.h"
 #include "../incident/incident.h"
@@ -91,7 +93,28 @@ void InteractiveMapCanvas::setOnMarkerSelected(std::function<void(const MapCanva
     onMarkerSelected_ = std::move(cb);
 }
 
+std::vector<VerifiedFacility> InteractiveMapCanvas::reliefLocations() {
+    std::vector<VerifiedFacility> markers;
+    try {
+        const auto data = relief::Manager::read();
+        auto add = [&](const relief::Site& site, const QString& detail) {
+            if (site.lat.isEmpty() || site.lon.isEmpty()) return;
+            markers.push_back({site.name.toStdString(), detail.toStdString(), site.location.toStdString(),
+                               site.lat.toDouble(), site.lon.toDouble()});
+        };
+        for (const auto& s : data.shelters)
+            add(s, QString("Shelter • %1 • %2/%3 occupied • %4 open places")
+                       .arg(s.status()).arg(s.occupied).arg(s.capacity).arg(s.space()));
+        for (const auto& a : data.stock)
+            if (a.active) add(a, QString("Depot • %1 %2 available").arg(a.available()).arg(a.unit));
+    } catch (const std::exception&) {
+        // Clear cached sites when the session or database becomes unavailable.
+    }
+    return markers;
+}
+
 void InteractiveMapCanvas::rebuildMarkers() {
+    reliefSites_ = reliefLocations();
     update();
 }
 
@@ -254,7 +277,9 @@ void InteractiveMapCanvas::paintEvent(QPaintEvent*) {
 
     // 2. Verified Facilities Layer
     if (showFacilities_) {
-        for (const auto& f : getVerifiedFacilities()) {
+        auto facilities = getVerifiedFacilities();
+        facilities.insert(facilities.end(), reliefSites_.begin(), reliefSites_.end());
+        for (const auto& f : facilities) {
             QPointF sp = latLonToScreen(f.latitude, f.longitude);
             p.setBrush(QColor("#0EA5E9"));
             p.setPen(QPen(Qt::white, 1.2));
@@ -269,7 +294,7 @@ void InteractiveMapCanvas::paintEvent(QPaintEvent*) {
             m.screenPos = sp;
             m.color = QColor("#0EA5E9");
             m.title = QString::fromStdString(f.name);
-            m.details = QString("Verified Emergency Facility\nCategory: %1\nCity: %2\nCoordinates: %3, %4")
+            m.details = QString("Emergency facility\nCategory: %1\nLocation: %2\nCoordinates: %3, %4")
                             .arg(QString::fromStdString(f.category),
                                  QString::fromStdString(f.city))
                             .arg(f.latitude, 0, 'f', 4).arg(f.longitude, 0, 'f', 4);
@@ -627,5 +652,8 @@ CommandMapPanel::CommandMapPanel(ExternalDataService* extService, QWidget* paren
 }
 
 void CommandMapPanel::refresh() {
+    int user = AuthManager::instance().currentUser().id;
+    if (inspectorUser_ != user) inspector_->clear();
+    inspectorUser_ = user;
     canvas_->rebuildMarkers();
 }

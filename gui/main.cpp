@@ -1,89 +1,76 @@
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSocketNotifier>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QTextEdit>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QWidget>
 
+#include <csignal>
 #include <fstream>
 #include <iomanip>
-#include <vector>
-#include <string>
+#include <map>
 #include <sstream>
-#include <QDateTime>
-#include <QApplication>
-#include <QWidget>
-#include <QLabel>
-#include <QPushButton>
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QGridLayout>
-#include <QFrame>
-#include <QTableWidget>
-#include <QHeaderView>
-#include <QTableWidgetItem>
-#include <QAbstractItemView>
-#include <QDialog>
-#include <QLineEdit>
-#include <QTextEdit>
-#include <QComboBox>
-#include <QFormLayout>
-#include <QDialogButtonBox>
-#include <QMessageBox>
-#include <QInputDialog>
-#include <QSpinBox>
+#include <string>
+#include <unistd.h>
+#include <vector>
 
-#include "../incident/incident.h"
+#include "../ai/incident_intelligence.h"
+#include "../common/config/env_config.h"
+#include "../common/database/eoc_database.h"
+#include "../common/logging/event_logger.h"
+#include "../coordination/agency_coordinator.h"
+#include "../copilot/emergency_copilot.h"
 #include "../fleet/fleet.h"
-#include "../incident/scheduler.h"
-#include "../incident/process_manager.h"
 #include "../incident/fifo_manager.h"
+#include "../incident/incident.h"
+#include "../incident/incident_manager.h"
+#include "../incident/process_manager.h"
+#include "../incident/scheduler.h"
+#include "../incident/signal_manager.h"
+#include "../incident/thread_manager.h"
+#include "../integrations/external_data_service.h"
+#include "../notifications/notification_center.h"
+#include "../security/auth_manager.h"
 
-QFrame* createCard(QString heading, QString color, QLabel *&value)
-{
-    QFrame *card = new QFrame;
-    card->setStyleSheet(
-        "QFrame { background-color: #202D43; border-radius: 12px; }"
-    );
+#include "ai_intelligence_panel.h"
+#include "auth_admin_panel.h"
+#include "chart_widgets.h"
+#include "command_map_panel.h"
+#include "coordination_panel.h"
+#include "copilot_panel.h"
+#include "fleet_panel.h"
+#include "resource_panel.h"
+#include "live_intel_panel.h"
+#include "notifications_panel.h"
 
-    QVBoxLayout *layout = new QVBoxLayout(card);
-
-    QLabel *title = new QLabel(heading);
-    title->setStyleSheet("color: #AAB8CA; font-size: 14px;");
-
-    value = new QLabel("0");
-    value->setStyleSheet(
-        "color: " + color + "; font-size: 30px; font-weight: bold;"
-    );
-
-    layout->addWidget(title);
-    layout->addWidget(value);
-    layout->addStretch();
-
-    return card;
-}
-
-QPushButton* createButton(QString name)
-{
-    QPushButton *button = new QPushButton(name);
-
-    button->setStyleSheet(
-        "QPushButton {"
-        "background-color: transparent;"
-        "color: #D5DFEC;"
-        "font-size: 15px;"
-        "text-align: left;"
-        "padding: 14px;"
-        "border-radius: 7px;"
-        "}"
-        "QPushButton:hover {"
-        "background-color: #287D79;"
-        "color: white;"
-        "}"
-    );
-
-    return button;
-}
-
-// Emergency Alert Structure
+namespace {
 
 struct Alert {
-    int id;
-    int incidentId;
+    int id = 0;
+    int incidentId = 0;
     QString type;
     QString severity;
     QString location;
@@ -92,18 +79,13 @@ struct Alert {
     QString date;
 };
 
-std::vector<Alert> alerts;
+std::vector<Alert> gAlerts;
 
-// Save Alerts
-
-void saveAlerts()
-{
+void saveAlerts() {
     std::ofstream file("data/alerts.txt");
+    if (!file.is_open()) return;
 
-    if (!file.is_open())
-        return;
-
-    for (const auto &a : alerts) {
+    for (const auto& a : gAlerts) {
         file << a.id << " "
              << a.incidentId << " "
              << std::quoted(a.type.toStdString()) << " "
@@ -115,1229 +97,1386 @@ void saveAlerts()
     }
 }
 
-// Load Alerts (supports old records without Incident ID)
-
-void loadAlerts()
-{
-    alerts.clear();
-
+void loadAlerts() {
+    gAlerts.clear();
     std::ifstream file("data/alerts.txt");
-
-    if (!file.is_open())
-        return;
+    if (!file.is_open()) return;
 
     std::string line;
-
     while (std::getline(file, line)) {
-
         std::stringstream row(line);
+        int id = 0, incidentId = 0;
+        std::string type, severity, location, description, status, date;
 
-        int id, incidentId = 0;
-        std::string type, severity, location;
-        std::string description, status, date;
-
-        if (!(row >> id))
-            continue;
-
+        if (!(row >> id)) continue;
         row >> std::ws;
 
         if (row.peek() == '"') {
-            if (!(row >> std::quoted(type)
-                      >> std::quoted(severity)
-                      >> std::quoted(location)
-                      >> std::quoted(description)
-                      >> std::quoted(status)
-                      >> std::quoted(date)))
+            if (!(row >> std::quoted(type) >> std::quoted(severity) >> std::quoted(location) >>
+                  std::quoted(description) >> std::quoted(status) >> std::quoted(date))) {
                 continue;
-        }
-        else {
-            if (!(row >> incidentId
-                      >> std::quoted(type)
-                      >> std::quoted(severity)
-                      >> std::quoted(location)
-                      >> std::quoted(description)
-                      >> std::quoted(status)
-                      >> std::quoted(date)))
+            }
+        } else {
+            if (!(row >> incidentId >> std::quoted(type) >> std::quoted(severity) >>
+                  std::quoted(location) >> std::quoted(description) >> std::quoted(status) >>
+                  std::quoted(date))) {
                 continue;
+            }
         }
 
-        alerts.push_back({
-            id,
-            incidentId,
-            QString::fromStdString(type),
-            QString::fromStdString(severity),
-            QString::fromStdString(location),
-            QString::fromStdString(description),
-            QString::fromStdString(status),
-            QString::fromStdString(date)
+        gAlerts.push_back({
+            id, incidentId, QString::fromStdString(type), QString::fromStdString(severity),
+            QString::fromStdString(location), QString::fromStdString(description),
+            QString::fromStdString(status), QString::fromStdString(date)
         });
     }
 }
 
-int main(int argc, char *argv[])
-{
-    QApplication app(argc, argv);
+QFrame* createKpiCard(const QString& titleText, const QString& accentHex, QLabel*& valueLabelOut) {
+    QFrame* card = new QFrame;
+    card->setStyleSheet(
+        "QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; }"
+    );
+    QVBoxLayout* lay = new QVBoxLayout(card);
+    lay->setContentsMargins(16, 12, 16, 12);
+    lay->setSpacing(4);
 
-    // Global Dialog Styling
+    QLabel* title = new QLabel(titleText);
+    title->setStyleSheet("color: #64748B; font-size: 10px; font-weight: 700; letter-spacing: 0.4px; border: none;");
 
-    app.setStyleSheet(
-        "QDialog { background-color: #172338; color: white; }"
-        "QDialog QLabel { color: white; }"
-        "QDialog QLineEdit, QDialog QTextEdit, QDialog QComboBox, "
-        "QDialog QSpinBox {"
-        "background-color: #263750;"
-        "color: white;"
-        "selection-background-color: #287D79;"
-        "selection-color: white;"
-        "border: 1px solid #38BDB0;"
-        "padding: 8px;"
-        "border-radius: 5px;"
+    valueLabelOut = new QLabel("0");
+    valueLabelOut->setStyleSheet("color: " + accentHex + "; font-size: 24px; font-weight: 700; border: none;");
+
+    lay->addWidget(title);
+    lay->addWidget(valueLabelOut);
+    return card;
+}
+
+QPushButton* createNavButton(const QString& text) {
+    QPushButton* btn = new QPushButton(text);
+    btn->setCheckable(true);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setStyleSheet(
+        "QPushButton {"
+        "  background-color: transparent; color: #475569; font-size: 12px; font-weight: 500;"
+        "  text-align: left; padding: 8px 12px; border-radius: 8px; border: none;"
         "}"
-        "QDialog QComboBox QAbstractItemView {"
-        "background-color: #263750;"
-        "color: white;"
-        "selection-background-color: #287D79;"
-        "}"
-        "QDialogButtonBox QPushButton, QMessageBox QPushButton {"
-        "background-color: #287D79;"
-        "color: white;"
-        "padding: 8px 14px;"
-        "border: none;"
-        "border-radius: 5px;"
-        "}"
-        "QInputDialog QLabel { color: white; }"
-        "QInputDialog QLineEdit {"
-        "background-color: #263750;"
-        "color: white;"
-        "selection-background-color: #287D79;"
-        "selection-color: white;"
-        "border: 1px solid #38BDB0;"
-        "padding: 8px;"
-        "}"
-        "QMessageBox { background-color: #172338; color: white; }"
-        "QMessageBox QLabel { color: white; }"
-        "QTableWidget {"
-        "background-color: #202D43;"
-        "color: white;"
-        "gridline-color: #35435A;"
-        "}"
-        "QHeaderView::section {"
-        "background-color: #263750;"
-        "color: #38BDB0;"
-        "padding: 8px;"
-        "border: none;"
-        "font-weight: bold;"
-        "}"
+        "QPushButton:hover { background-color: #F1F5F9; color: #0F172A; }"
+        "QPushButton:checked { background-color: #2563EB; color: #FFFFFF; font-weight: 600; }"
     );
+    return btn;
+}
 
-    QWidget window;
-    window.setWindowTitle("Smart Disaster Response System");
-    window.resize(1200, 750);
-
-    QHBoxLayout *mainLayout = new QHBoxLayout(&window);
-    mainLayout->setContentsMargins(0, 0, 0, 0);
-    mainLayout->setSpacing(0);
-
-    // Sidebar
-
-    QWidget *sidebar = new QWidget;
-    sidebar->setFixedWidth(220);
-    sidebar->setStyleSheet("background-color: #111C2E;");
-
-    QVBoxLayout *sideLayout = new QVBoxLayout(sidebar);
-    sideLayout->setContentsMargins(15, 25, 15, 20);
-
-    QLabel *logo = new QLabel("DISASTER\nRESPONSE");
-    logo->setStyleSheet(
-        "color: #38BDB0; font-size: 21px; font-weight: bold;"
+QPushButton* createActionButton(const QString& text, const QString& bgHex) {
+    QPushButton* btn = new QPushButton(text);
+    btn->setCursor(Qt::PointingHandCursor);
+    btn->setStyleSheet(
+        "QPushButton { background-color: " + bgHex + "; color: #FFFFFF; font-size: 12px; font-weight: 600;"
+        " padding: 8px 14px; border-radius: 6px; border: none; }"
+        "QPushButton:hover { opacity: 0.92; }"
     );
+    return btn;
+}
 
-    QLabel *menuTitle = new QLabel("MAIN MENU");
-    menuTitle->setStyleSheet(
-        "color: #77869C; font-size: 11px; padding-top: 25px;"
-    );
+QColor colorForPriorityName(Priority p) {
+    switch (p) {
+        case CRITICAL: return QColor("#EF4444");
+        case HIGH: return QColor("#F59E0B");
+        case MEDIUM: return QColor("#38BDB0");
+        case LOW: return QColor("#60A5FA");
+        default: return QColor("#94A3B8");
+    }
+}
 
-    QPushButton *dashboardButton = createButton("Dashboard");
-    QPushButton *incidentButton = createButton("Incident Management");
-    QPushButton *fleetButton = createButton("Fleet Management");
-    QPushButton *alertButton = createButton("Emergency Alerts");
-    QPushButton *fcfsButton = createButton("FCFS Scheduling");
-    QPushButton *priorityButton = createButton("Priority Scheduling");
-    QPushButton *processButton = createButton("Run Incident Worker");
-    QPushButton *dispatchButton = createButton("Send to Fleet");
-    QPushButton *completeButton = createButton("Complete Incident");
-    sideLayout->addWidget(logo);
-    sideLayout->addWidget(menuTitle);
-    sideLayout->addSpacing(12);
-    sideLayout->addWidget(dashboardButton);
-    sideLayout->addWidget(incidentButton);
-    sideLayout->addWidget(fleetButton);
-    sideLayout->addWidget(alertButton);
-    sideLayout->addWidget(fcfsButton);
-    sideLayout->addWidget(priorityButton);
-    sideLayout->addWidget(processButton);
-    sideLayout->addWidget(dispatchButton);
-    sideLayout->addWidget(completeButton);
-    sideLayout->addStretch();
+QColor colorForStatusName(Status s) {
+    switch (s) {
+        case PENDING: return QColor("#F59E0B");
+        case IN_PROGRESS: return QColor("#38BDF8");
+        case RESOLVED: return QColor("#10B981");
+        default: return QColor("#94A3B8");
+    }
+}
 
-    QLabel *footer = new QLabel("SMART RESPONSE SYSTEM\nVersion 1.0");
-    footer->setStyleSheet("color: #77869C; font-size: 11px;");
-    sideLayout->addWidget(footer);
-
-    // Main Content
-
-    QWidget *content = new QWidget;
-    content->setStyleSheet("background-color: #172338;");
-
-    QVBoxLayout *contentLayout = new QVBoxLayout(content);
-    contentLayout->setContentsMargins(30, 25, 30, 25);
-    contentLayout->setSpacing(20);
-
-    // Header
-
-    QHBoxLayout *header = new QHBoxLayout;
-
-    QLabel *heading = new QLabel("Dashboard Overview");
-    heading->setStyleSheet(
-        "color: white; font-size: 25px; font-weight: bold;"
-    );
-
-    QLabel *systemStatus = new QLabel("● SYSTEM ONLINE");
-    systemStatus->setStyleSheet(
-        "color: #39C69B; font-size: 13px; font-weight: bold;"
-    );
-
-    header->addWidget(heading);
-    header->addStretch();
-    header->addWidget(systemStatus);
-
-    contentLayout->addLayout(header);
-
-    QLabel *subtitle = new QLabel(
-        "Monitor incidents, emergency resources and response operations."
-    );
-    subtitle->setStyleSheet("color: #9BAAC0; font-size: 13px;");
-    contentLayout->addWidget(subtitle);
-
-    // Statistics Cards
-
-    QGridLayout *stats = new QGridLayout;
-    stats->setSpacing(15);
-
-    QLabel *totalValue;
-    QLabel *activeValue;
-    QLabel *availableValue;
-    QLabel *assignedValue;
-
-    stats->addWidget(
-        createCard("TOTAL INCIDENTS", "#38BDB0", totalValue), 0, 0);
-
-    stats->addWidget(
-        createCard("ACTIVE INCIDENTS", "#F5B942", activeValue), 0, 1);
-
-    stats->addWidget(
-        createCard("AVAILABLE VEHICLES", "#39C69B", availableValue), 0, 2);
-
-    stats->addWidget(
-        createCard("ASSIGNED VEHICLES", "#E97979", assignedValue), 0, 3);
-
-    contentLayout->addLayout(stats);
-
-    // Recent Incidents
-
-    QLabel *recentTitle = new QLabel("Recent Incidents");
-    recentTitle->setStyleSheet(
-        "color: white; font-size: 19px; font-weight: bold;"
-    );
-
-    contentLayout->addWidget(recentTitle);
-
-    QTableWidget *table = new QTableWidget(0, 5);
-
-    table->setHorizontalHeaderLabels(
-        {"ID", "Incident", "Location", "Priority", "Status"}
-    );
-
+void styleTable(QTableWidget* table) {
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->verticalHeader()->setVisible(false);
+    table->verticalHeader()->setDefaultSectionSize(28);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setMinimumHeight(320);
-table->setMaximumHeight(330);
-table->verticalHeader()->setDefaultSectionSize(30);
+    table->setAlternatingRowColors(true);
+}
 
-    table->setStyleSheet(
+bool showLoginDialog(QWidget* parent) {
+    QDialog dlg(parent);
+    dlg.setWindowTitle("Emergency Operations Centre — Operator Sign In");
+    dlg.resize(420, 240);
+    QVBoxLayout* lay = new QVBoxLayout(&dlg);
+    QLabel* title = new QLabel("SMART DISASTER RESPONSE EOC");
+    title->setStyleSheet("color: #38BDB0; font-size: 16px; font-weight: bold;");
+    lay->addWidget(title);
+
+    QFormLayout* form = new QFormLayout;
+    QLineEdit* userIn = new QLineEdit("admin");
+    QLineEdit* passIn = new QLineEdit;
+    passIn->setEchoMode(QLineEdit::Password);
+    passIn->setPlaceholderText("Enter operator password");
+    form->addRow("Username:", userIn);
+    form->addRow("Password:", passIn);
+    lay->addLayout(form);
+
+    QLabel* hint = new QLabel(
+        "Seeded Accounts: admin (Admin@1234), commander (Cmdr@1234), tayyaba (Tayyaba@123), "
+        "natasha (Natasha@123), rescue_op (Rescue@123), analyst (Analyst@123), viewer (Viewer@123)"
+    );
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: #94A3B8; font-size: 10px;");
+    lay->addWidget(hint);
+
+    QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    lay->addWidget(btns);
+    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    QObject::connect(btns, &QDialogButtonBox::accepted, [&]() {
+        std::string err;
+        if (AuthManager::instance().login(userIn->text().trimmed().toStdString(),
+                                          passIn->text().toStdString(), err)) {
+            dlg.accept();
+        } else {
+            QMessageBox::warning(&dlg, "Authentication Failed", QString::fromStdString(err));
+        }
+    });
+    return dlg.exec() == QDialog::Accepted;
+}
+
+}  // namespace
+
+int main(int argc, char* argv[]) {
+    QApplication app(argc, argv);
+
+    app.setStyleSheet(
+        "QWidget { font-family: 'Inter', 'Segoe UI', 'Ubuntu', sans-serif; color: #1E293B; }"
+        "QMainWindow, QDialog { background-color: #F8FAFC; }"
+        "QLineEdit, QTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {"
+        "  background-color: #FFFFFF; color: #0F172A; border: 1px solid #CBD5E1;"
+        "  border-radius: 6px; padding: 6px 10px; selection-background-color: #2563EB; selection-color: #FFFFFF;"
+        "}"
+        "QComboBox QAbstractItemView { background-color: #FFFFFF; color: #0F172A; selection-background-color: #2563EB; selection-color: #FFFFFF; }"
         "QTableWidget {"
-        "background-color: #202D43;"
-        "color: white;"
-        "gridline-color: #35435A;"
-        "border: none;"
-        "border-radius: 8px;"
+        "  background-color: #FFFFFF; alternate-background-color: #F8FAFC;"
+        "  color: #1E293B; gridline-color: #E2E8F0; border: 1px solid #E2E8F0; border-radius: 8px;"
         "}"
+        "QTableWidget::item:selected { background-color: #EFF6FF; color: #1D4ED8; }"
         "QHeaderView::section {"
-        "background-color: #263750;"
-        "color: #38BDB0;"
-        "padding: 10px;"
-        "border: none;"
-        "font-weight: bold;"
+        "  background-color: #F1F5F9; color: #475569; padding: 8px;"
+        "  border: none; border-bottom: 1px solid #E2E8F0; font-weight: 700; font-size: 11px;"
+        "}"
+        "QTabWidget::pane { border: 1px solid #E2E8F0; border-radius: 8px; background: #FFFFFF; }"
+        "QTabBar::tab { background: #F1F5F9; color: #64748B; padding: 8px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 2px; }"
+        "QTabBar::tab:selected { background: #2563EB; color: #FFFFFF; font-weight: 600; }"
+        "QMessageBox { background-color: #FFFFFF; }"
+        "QMessageBox QPushButton, QDialogButtonBox QPushButton {"
+        "  background-color: #2563EB; color: #FFFFFF; padding: 7px 14px; border-radius: 6px; font-weight: 600; border: none;"
         "}"
     );
 
-    contentLayout->addWidget(table);
+    EnvConfig::instance().loadDotEnvIfPresent();
+    const std::string dbPath = EnvConfig::instance().databasePath();
+    EocDatabase::instance().initialize(dbPath);
+    AuthManager::instance().initialize(dbPath);
 
-    // Emergency Notice
-
-    QFrame *alert = new QFrame;
-    alert->setStyleSheet(
-        "background-color: #422B38;"
-        "border-radius: 10px;"
-    );
-
-    QVBoxLayout *alertLayout = new QVBoxLayout(alert);
-
-    QLabel *alertTitle = new QLabel("EMERGENCY RESPONSE NOTICE");
-    alertTitle->setStyleSheet(
-        "color: #FF8585; font-size: 15px; font-weight: bold;"
-    );
-
-    QLabel *alertText = new QLabel(
-        "Monitor critical incidents and ensure emergency vehicles "
-        "are assigned when required."
-    );
-
-    alertText->setWordWrap(true);
-    alertText->setStyleSheet("color: #E7DCE2; font-size: 13px;");
-
-    alertLayout->addWidget(alertTitle);
-    alertLayout->addWidget(alertText);
-
-    contentLayout->addWidget(alert);
-    contentLayout->addStretch();
-
-    mainLayout->addWidget(sidebar);
-    mainLayout->addWidget(content);
-
-    // Refresh Dashboard
-
-    auto refreshDashboard = [&]() {
-
-        const Incident *incidents = getIncidents();
-        int totalIncidents = getIncidentCount();
-
-        const Vehicle *vehicles = getVehicles();
-        int totalVehicles = getVehicleCount();
-
-        int activeIncidents = 0;
-        int availableVehicles = 0;
-        int assignedVehicles = 0;
-
-        for (int i = 0; i < totalIncidents; i++) {
-            if (incidents[i].status != RESOLVED)
-                activeIncidents++;
-        }
-
-        for (int i = 0; i < totalVehicles; i++) {
-            if (vehicles[i].status == AVAILABLE)
-                availableVehicles++;
-            else
-                assignedVehicles++;
-        }
-
-        totalValue->setText(QString::number(totalIncidents));
-        activeValue->setText(QString::number(activeIncidents));
-        availableValue->setText(QString::number(availableVehicles));
-        assignedValue->setText(QString::number(assignedVehicles));
-
-        table->setRowCount(totalIncidents);
-
-        for (int i = 0; i < totalIncidents; i++) {
-
-            table->setItem(i, 0,
-                new QTableWidgetItem(QString::number(incidents[i].id)));
-
-            table->setItem(i, 1,
-                new QTableWidgetItem(
-                    QString::fromStdString(incidents[i].type)));
-
-            table->setItem(i, 2,
-                new QTableWidgetItem(
-                    QString::fromStdString(incidents[i].location)));
-
-            table->setItem(i, 3,
-                new QTableWidgetItem(
-                    QString::fromStdString(
-                        getPriorityName(incidents[i].priority))));
-
-            table->setItem(i, 4,
-                new QTableWidgetItem(
-                    QString::fromStdString(
-                        getStatusName(incidents[i].status))));
-        }
-    };
-    // Get selected incident ID from dashboard table
-
-    auto getSelectedIncidentId = [&]() -> int {
-
-        int row = table->currentRow();
-
-        if (row < 0 || !table->item(row, 0)) {
-            QMessageBox::warning(
-                &window,
-                "No Incident Selected",
-                "Please select an incident from the table first."
-            );
-
-            return -1;
-        }
-
-        return table->item(row, 0)->text().toInt();
-    };
-    // Load saved data
-
+    try {
+        relief::Manager::initialize();
+    } catch (const std::exception& e) {
+        QMessageBox::warning(nullptr, "Resource database unavailable", e.what());
+    }
+    setupSignalHandlers();
     loadIncidents();
     loadVehicles();
     loadAlerts();
 
-    refreshDashboard();
+    // Optional CLI login for automated verification (never bypasses AuthManager password check)
+    bool authenticatedCli = false;
+    for (int i = 1; i + 2 < argc; i++) {
+        if (std::string(argv[i]) == "--login") {
+            std::string err;
+            authenticatedCli = AuthManager::instance().login(argv[i + 1], argv[i + 2], err);
+            break;
+        }
+    }
+    if (!authenticatedCli) {
+        if (!showLoginDialog(nullptr)) {
+            cleanupSignalManager();
+            AuthManager::instance().close();
+            EocDatabase::instance().close();
+            return 0;
+        }
+    }
 
-    // Add Incident Form
+    IncidentThreadManager threadManager;
+    std::string tmErr;
+    threadManager.start(&tmErr);
 
-    QObject::connect(incidentButton, &QPushButton::clicked, [&]() {
+    ExternalDataService externalService;
+    externalService.loadCachedEventsFromDb();
+    externalService.startAutoPolling(EnvConfig::instance().externalRefreshIntervalSec());
 
-        QDialog dialog(&window);
-        dialog.setWindowTitle("Add New Incident");
-        dialog.resize(420, 400);
+    QWidget window;
+    window.setWindowTitle("Smart Disaster Response — AI-Powered Emergency Operations Platform");
+    window.resize(1460, 880);
 
-        QVBoxLayout *dialogLayout = new QVBoxLayout(&dialog);
-        QFormLayout *form = new QFormLayout;
+    QHBoxLayout* rootLayout = new QHBoxLayout(&window);
+    rootLayout->setContentsMargins(0, 0, 0, 0);
+    rootLayout->setSpacing(0);
 
-        QLineEdit *typeInput = new QLineEdit;
-        QLineEdit *locationInput = new QLineEdit;
-        QTextEdit *descriptionInput = new QTextEdit;
+    // ================= SIDEBAR (14 SECTIONS) =================
+    QWidget* sidebar = new QWidget;
+    sidebar->setFixedWidth(235);
+    sidebar->setStyleSheet("background-color: #FFFFFF; border-right: 1px solid #E2E8F0;");
+    QVBoxLayout* sideLayout = new QVBoxLayout(sidebar);
+    sideLayout->setContentsMargins(14, 18, 14, 14);
+    sideLayout->setSpacing(3);
 
-        QComboBox *priorityInput = new QComboBox;
-        priorityInput->addItems(
-            {"Critical", "High", "Medium", "Low"}
+    QLabel* logo = new QLabel("DISASTER EOC");
+    logo->setStyleSheet("color: #2563EB; font-size: 18px; font-weight: 800; letter-spacing: 0.4px;");
+    QLabel* subLogo = new QLabel("Emergency Operations Platform");
+    subLogo->setStyleSheet("color: #64748B; font-size: 11px; margin-bottom: 10px;");
+
+    QPushButton* nav0 = createNavButton("  1. Overview Dashboard");
+    QPushButton* nav1 = createNavButton("  2. Incident Management");
+    QPushButton* nav2 = createNavButton("  3. AI Intelligence Centre");
+    QPushButton* nav3 = createNavButton("  4. Live Intelligence");
+    QPushButton* nav4 = createNavButton("  5. Emergency Command Map");
+    QPushButton* nav5 = createNavButton("  6. AI Emergency Copilot");
+    QPushButton* nav6 = createNavButton("  7. Fleet & Dispatch");
+    QPushButton* nav7 = createNavButton("  8. Multi-Agency Coordination");
+    QPushButton* nav8 = createNavButton("  9. Analytics & Reports");
+    QPushButton* nav9 = createNavButton(" 10. Notifications");
+    QPushButton* nav10 = createNavButton(" 11. User & Role Management");
+    QPushButton* nav11 = createNavButton(" 12. System Health & OS");
+    QPushButton* nav12 = createNavButton(" 13. Settings");
+
+    QPushButton* nav13 = createNavButton(" 14. Resources && Shelters");
+    std::vector<QPushButton*> navButtons = {
+        nav0, nav1, nav2, nav3, nav4, nav5, nav6, nav7, nav8, nav9, nav10, nav11, nav12, nav13
+    };
+    nav0->setChecked(true);
+
+    sideLayout->addWidget(logo);
+    sideLayout->addWidget(subLogo);
+    for (auto* b : navButtons) sideLayout->addWidget(b);
+    sideLayout->addStretch();
+
+    QLabel* pidFooter = new QLabel(
+        "PID: " + QString::number(::getpid()) + "\nFIFO: " DISASTER_FIFO_PATH
+    );
+    pidFooter->setStyleSheet("color: #64748B; font-size: 10px; padding-top: 6px;");
+    sideLayout->addWidget(pidFooter);
+
+    // ================= MAIN CONTENT =================
+    QWidget* mainContainer = new QWidget;
+    mainContainer->setStyleSheet("background-color: #F8FAFC;");
+    QVBoxLayout* mainCol = new QVBoxLayout(mainContainer);
+    mainCol->setContentsMargins(24, 18, 24, 18);
+    mainCol->setSpacing(14);
+
+    QHBoxLayout* topBar = new QHBoxLayout;
+    QLabel* pageHeading = new QLabel("Overview Dashboard");
+    pageHeading->setStyleSheet("color: #0F172A; font-size: 20px; font-weight: 700;");
+    QLabel* operatorPill = new QLabel;
+    operatorPill->setStyleSheet(
+        "background-color: #EFF6FF; color: #1D4ED8; border: 1px solid #BFDBFE; font-size: 11px; font-weight: 600;"
+        "padding: 6px 12px; border-radius: 12px;"
+    );
+    QLabel* notifPill = new QLabel("Unread: 0");
+    notifPill->setStyleSheet(
+        "background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; font-size: 11px; font-weight: 600;"
+        "padding: 6px 12px; border-radius: 12px;"
+    );
+    QPushButton* logoutBtn = createActionButton("Switch User", "#64748B");
+
+    topBar->addWidget(pageHeading);
+    topBar->addStretch();
+    topBar->addWidget(notifPill);
+    topBar->addWidget(operatorPill);
+    topBar->addWidget(logoutBtn);
+    mainCol->addLayout(topBar);
+
+    QStackedWidget* stack = new QStackedWidget;
+    mainCol->addWidget(stack, 1);
+    rootLayout->addWidget(sidebar);
+    rootLayout->addWidget(mainContainer);
+
+    // Helper permission & operator callbacks
+    auto canPerform = [&](const std::string& perm) -> bool {
+        AuthManager::instance().touchSession();
+        return AuthManager::instance().hasPermission(perm);
+    };
+    auto currentOpName = [&]() -> std::string {
+        return AuthManager::instance().currentUser().username;
+    };
+    auto getExtHazardStrings = [&]() -> std::vector<std::string> {
+        return externalService.getActiveHazardSummaries();
+    };
+    auto getCopilotExtBriefs = [&]() -> std::vector<CopilotExternalAlertBrief> {
+        std::vector<CopilotExternalAlertBrief> out;
+        for (const auto& e : externalService.getEvents(true)) {
+            out.push_back({e.source, e.category, e.title, e.location, e.severity, e.dataMode, e.fetchedAt});
+        }
+        return out;
+    };
+
+    // =========================================================================
+    // PAGE 0: OVERVIEW DASHBOARD
+    // =========================================================================
+    QWidget* dashPage = new QWidget;
+    QVBoxLayout* dashLay = new QVBoxLayout(dashPage);
+    dashLay->setContentsMargins(0, 0, 0, 0);
+    dashLay->setSpacing(12);
+
+    QGridLayout* kpiGrid = new QGridLayout;
+    kpiGrid->setSpacing(10);
+    QLabel *kpiTotal, *kpiActive, *kpiCritical, *kpiPending;
+    QLabel *kpiResolved, *kpiAvailVeh, *kpiAssignedVeh, *kpiPendingDispatch;
+    kpiGrid->addWidget(createKpiCard("TOTAL INCIDENTS", "#38BDB0", kpiTotal), 0, 0);
+    kpiGrid->addWidget(createKpiCard("ACTIVE INCIDENTS", "#38BDF8", kpiActive), 0, 1);
+    kpiGrid->addWidget(createKpiCard("CRITICAL INCIDENTS", "#EF4444", kpiCritical), 0, 2);
+    kpiGrid->addWidget(createKpiCard("PENDING QUEUE", "#F59E0B", kpiPending), 0, 3);
+    kpiGrid->addWidget(createKpiCard("RESOLVED", "#10B981", kpiResolved), 1, 0);
+    kpiGrid->addWidget(createKpiCard("AVAILABLE VEHICLES", "#10B981", kpiAvailVeh), 1, 1);
+    kpiGrid->addWidget(createKpiCard("ASSIGNED VEHICLES", "#F87171", kpiAssignedVeh), 1, 2);
+    kpiGrid->addWidget(createKpiCard("PENDING DISPATCHES", "#FBBF24", kpiPendingDispatch), 1, 3);
+    dashLay->addLayout(kpiGrid);
+
+    QHBoxLayout* quickBar = new QHBoxLayout;
+    QPushButton* qAddInc = createActionButton("+ Register Incident", "#0D9488");
+    QPushButton* qFcfs = createActionButton("Process Next (FCFS)", "#2563EB");
+    QPushButton* qPrio = createActionButton("Process Next (Priority)", "#7C3AED");
+    QPushButton* qWorker = createActionButton("Run Worker (fork/exec)", "#0284C7");
+    QPushButton* qFifo = createActionButton("Dispatch via FIFO", "#D97706");
+    QPushButton* qComplete = createActionButton("Complete Selected", "#059669");
+    quickBar->addWidget(qAddInc);
+    quickBar->addWidget(qFcfs);
+    quickBar->addWidget(qPrio);
+    quickBar->addWidget(qWorker);
+    quickBar->addWidget(qFifo);
+    quickBar->addWidget(qComplete);
+    quickBar->addStretch();
+    dashLay->addLayout(quickBar);
+
+    QTableWidget* dashTable = new QTableWidget(0, 6);
+    dashTable->setHorizontalHeaderLabels({"ID", "Type", "Location", "Priority", "Status", "Registered"});
+    styleTable(dashTable);
+    dashLay->addWidget(dashTable, 1);
+
+    QFrame* noticeBox = new QFrame;
+    noticeBox->setStyleSheet("background-color: #EFF6FF; border: 1px solid #BFDBFE; border-radius: 8px; padding: 4px;");
+    QVBoxLayout* noticeLay = new QVBoxLayout(noticeBox);
+    QLabel* noticeText = new QLabel("Emergency Operations Centre ready.");
+    noticeText->setWordWrap(true);
+    noticeLay->addWidget(noticeText);
+    dashLay->addWidget(noticeBox);
+    stack->addWidget(dashPage);  // Index 0
+
+    // =========================================================================
+    // PAGE 1: INCIDENT MANAGEMENT + EMERGENCY ALERTS TAB
+    // =========================================================================
+    QWidget* incPage = new QWidget;
+    QVBoxLayout* incLay = new QVBoxLayout(incPage);
+    incLay->setContentsMargins(0, 0, 0, 0);
+    incLay->setSpacing(10);
+
+    QTabWidget* incTabs = new QTabWidget;
+    incTabs->setStyleSheet(
+        "QTabWidget::pane { border: 1px solid #263754; border-radius: 6px; background: #111A2E; }"
+        "QTabBar::tab { background: #18243C; color: #94A3B8; padding: 8px 16px; border-top-left-radius: 6px; border-top-right-radius: 6px; }"
+        "QTabBar::tab:selected { background: #0F766E; color: white; font-weight: bold; }"
+    );
+
+    QWidget* incTab = new QWidget;
+    QVBoxLayout* incTabLay = new QVBoxLayout(incTab);
+
+    QHBoxLayout* filterBar = new QHBoxLayout;
+    QLineEdit* incSearch = new QLineEdit;
+    incSearch->setPlaceholderText("Search ID, type, location, agency, or description...");
+    QComboBox* incPrioFilter = new QComboBox;
+    incPrioFilter->addItems({"All Priorities", "Critical", "High", "Medium", "Low"});
+    QComboBox* incStatusFilter = new QComboBox;
+    incStatusFilter->addItems({"All Statuses", "Pending", "In Progress", "Resolved"});
+    QPushButton* incAddBtn = createActionButton("+ New Incident", "#0D9488");
+    QPushButton* incStartBtn = createActionButton("Start Selected", "#2563EB");
+    QPushButton* incResolveBtn = createActionButton("Mark Resolved", "#059669");
+    QPushButton* incEnqueueBtn = createActionButton("Enqueue to Intake Thread", "#7C3AED");
+
+    filterBar->addWidget(incSearch, 2);
+    filterBar->addWidget(incPrioFilter);
+    filterBar->addWidget(incStatusFilter);
+    filterBar->addWidget(incAddBtn);
+    filterBar->addWidget(incStartBtn);
+    filterBar->addWidget(incResolveBtn);
+    filterBar->addWidget(incEnqueueBtn);
+    incTabLay->addLayout(filterBar);
+
+    QSplitter* incSplit = new QSplitter(Qt::Vertical);
+    QTableWidget* incTable = new QTableWidget(0, 8);
+    incTable->setHorizontalHeaderLabels(
+        {"ID", "Type", "Location", "Priority", "Status", "Agency", "Registered At", "Burst (s)"}
+    );
+    styleTable(incTable);
+    incTable->setSortingEnabled(true);
+    incSplit->addWidget(incTable);
+
+    QLabel* detailBody = new QLabel("Select an incident row above to inspect full details, coordinates, and AI summary.");
+    detailBody->setWordWrap(true);
+    detailBody->setStyleSheet("background-color: #18243C; border: 1px solid #263754; border-radius: 8px; padding: 10px;");
+    incSplit->addWidget(detailBody);
+    incSplit->setStretchFactor(0, 3);
+    incSplit->setStretchFactor(1, 1);
+    incTabLay->addWidget(incSplit);
+    auto supplyBtn = createActionButton("Request supplies for selected incident", "#0F766E");
+    incTabLay->addWidget(supplyBtn);
+    incTabs->addTab(incTab, "Incident Queue & Triage");
+
+    // Alerts Sub-tab (preserved)
+    QWidget* alertTab = new QWidget;
+    QVBoxLayout* alertTabLay = new QVBoxLayout(alertTab);
+    QHBoxLayout* alertActions = new QHBoxLayout;
+    QComboBox* alertFilter = new QComboBox;
+    alertFilter->addItems({"All Alerts", "Active Only", "Acknowledged", "Resolved"});
+    QPushButton* createAlertBtn = createActionButton("+ Create Alert", "#0D9488");
+    QPushButton* ackAlertBtn = createActionButton("Acknowledge Alert", "#D97706");
+    QPushButton* resolveAlertBtn = createActionButton("Resolve Alert", "#059669");
+    alertActions->addWidget(alertFilter);
+    alertActions->addStretch();
+    alertActions->addWidget(createAlertBtn);
+    alertActions->addWidget(ackAlertBtn);
+    alertActions->addWidget(resolveAlertBtn);
+    alertTabLay->addLayout(alertActions);
+    QTableWidget* alertTable = new QTableWidget(0, 8);
+    alertTable->setHorizontalHeaderLabels({"Alert ID", "Incident ID", "Type", "Severity", "Location", "Status", "Date", "Description"});
+    styleTable(alertTable);
+    alertTabLay->addWidget(alertTable);
+    incTabs->addTab(alertTab, "Emergency Alerts History");
+
+    incLay->addWidget(incTabs);
+    stack->addWidget(incPage);  // Index 1
+
+    // Forward-declare panels so refreshAll can refresh all of them
+    AiIntelligencePanel* aiPanel = nullptr;
+    LiveIntelPanel* liveIntelPanel = nullptr;
+    CommandMapPanel* mapPanel = nullptr;
+    CopilotPanel* copilotPanel = nullptr;
+    FleetPanel* fleetPanel = nullptr;
+    ResourcePanel* resources = nullptr;
+    CoordinationPanel* coordPanel = nullptr;
+    NotificationsPanel* notifPanel = nullptr;
+    AuthAdminPanel* authPanel = nullptr;
+
+    // Declare widgets for Analytics (8), System Health (11), Settings (12)
+    QLabel *anAvgWaitLbl, *anAvgRespLbl, *anDelayedLbl, *anFleetUtilLbl;
+    QTableWidget* anBreakdownTable = nullptr;
+    QLabel *simAvgWaitLbl, *simAvgTurnLbl, *simTotalDurLbl, *expBestLbl;
+    ScheduleGanttWidget* ganttChart = nullptr;
+    QTableWidget* schedStepsTable = nullptr;
+    ExperimentComparisonChartWidget* expChart = nullptr;
+    QLabel* expSummaryLbl = nullptr;
+
+    QLabel *osParentPidLbl, *osStackLbl, *osQueueLbl, *osSemLbl;
+    QLabel *osProcessedLbl, *osSigUsr1Lbl, *osSigIntLbl, *osDbHealthLbl;
+    QTableWidget *workerTable = nullptr, *fifoTable = nullptr, *logTable = nullptr;
+    QComboBox* logCategoryFilter = nullptr;
+
+    QTableWidget* settingsProvidersTable = nullptr;
+
+    // =========================================================================
+    // SHARED REFRESH LOGIC
+    // =========================================================================
+    std::function<void()> refreshIncidentDetail;
+    auto refreshAll = [&]() {
+        if (resources) resources->refresh();
+        supplyBtn->setEnabled(AuthManager::instance().hasPermission("request_supplies"));
+        auto curUser = AuthManager::instance().currentUser();
+        operatorPill->setText(
+            QString("%1 (%2 @ %3)")
+                .arg(QString::fromStdString(curUser.username),
+                     QString::fromStdString(AuthManager::roleToString(curUser.role)),
+                     QString::fromStdString(curUser.agencyId))
         );
+        std::string agScope = (curUser.role == UserRole::SUPER_ADMIN ||
+                               curUser.role == UserRole::EMERGENCY_COMMANDER ||
+                               curUser.agencyId == "EOC_CENTRAL")
+                                  ? "ALL"
+                                  : curUser.agencyId;
+        notifPill->setText(QString("Unread Alerts: %1").arg(NotificationCenter::instance().unreadCount(agScope)));
+
+        auto allInc = getIncidentsSnapshot();
+        // Enforce agency scoping for AGENCY_OPERATOR
+        std::vector<Incident> incidents;
+        for (const auto& inc : allInc) {
+            auto shared = AgencyCoordinator::instance().getSharedAgencyIds(inc.id);
+            if (AuthManager::instance().canAccessAgencyRecord(inc.agencyId, shared)) {
+                incidents.push_back(inc);
+            }
+        }
+
+        const Vehicle* vehicles = getVehicles();
+        int totalVehicles = getVehicleCount();
+
+        int totalInc = static_cast<int>(incidents.size());
+        int activeInc = 0, criticalInc = 0, pendingInc = 0, resolvedInc = 0, delayedCount = 0;
+        double waitSum = 0.0;
+        int waitCount = 0;
+        long long nowEp = static_cast<long long>(std::time(nullptr));
+
+        std::map<std::string, int> byType, bySev;
+        for (const auto& inc : incidents) {
+            byType[inc.type]++;
+            bySev[getPriorityName(inc.priority)]++;
+            if (inc.status != RESOLVED) activeInc++;
+            if (inc.status == PENDING) {
+                pendingInc++;
+                if (inc.registrationEpoch > 0 && (nowEp - inc.registrationEpoch) > 600) delayedCount++;
+            }
+            if (inc.status == RESOLVED) resolvedInc++;
+            if (inc.priority == CRITICAL && inc.status != RESOLVED) criticalInc++;
+            if (inc.waitingTimeSec > 0.0) { waitSum += inc.waitingTimeSec; waitCount++; }
+        }
+
+        int availVeh = 0, assignedVeh = 0;
+        for (int i = 0; i < totalVehicles; i++) {
+            if (vehicles[i].status == AVAILABLE) availVeh++;
+            else assignedVeh++;
+        }
+
+        int pendingDispatches = fleetPanel ? fleetPanel->dispatchManager().getStatistics().pendingRequests : 0;
+        double avgRespMin = fleetPanel ? fleetPanel->dispatchManager().getStatistics().averageResponseTimeMin : 0.0;
+
+        kpiTotal->setText(QString::number(totalInc));
+        kpiActive->setText(QString::number(activeInc));
+        kpiCritical->setText(QString::number(criticalInc));
+        kpiPending->setText(QString::number(pendingInc));
+        kpiResolved->setText(QString::number(resolvedInc));
+        kpiAvailVeh->setText(QString::number(availVeh));
+        kpiAssignedVeh->setText(QString::number(assignedVeh));
+        kpiPendingDispatch->setText(QString::number(pendingDispatches));
+
+        noticeText->setText(
+            QString("Permitted Scope: %1 active (%2 critical), %3 vehicle(s) available, %4 pending dispatch(es), %5 delayed >10m.")
+                .arg(activeInc).arg(criticalInc).arg(availVeh).arg(pendingDispatches).arg(delayedCount)
+        );
+
+        dashTable->setRowCount(totalInc);
+        for (int i = 0; i < totalInc; i++) {
+            const auto& inc = incidents[i];
+            dashTable->setItem(i, 0, new QTableWidgetItem(QString::number(inc.id)));
+            dashTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(inc.type)));
+            dashTable->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(inc.location)));
+            auto* pItem = new QTableWidgetItem(QString::fromStdString(getPriorityName(inc.priority)));
+            pItem->setForeground(colorForPriorityName(inc.priority));
+            dashTable->setItem(i, 3, pItem);
+            auto* sItem = new QTableWidgetItem(QString::fromStdString(getStatusName(inc.status)));
+            sItem->setForeground(colorForStatusName(inc.status));
+            dashTable->setItem(i, 4, sItem);
+            dashTable->setItem(i, 5, new QTableWidgetItem(QString::fromStdString(inc.registrationTime)));
+        }
+
+        // Incident Management table
+        incTable->setSortingEnabled(false);
+        QString q = incSearch->text().trimmed().toLower();
+        QString pf = incPrioFilter->currentText();
+        QString sf = incStatusFilter->currentText();
+        std::vector<Incident> filtered;
+        for (const auto& inc : incidents) {
+            if (pf != "All Priorities" && QString::fromStdString(getPriorityName(inc.priority)) != pf) continue;
+            if (sf != "All Statuses" && QString::fromStdString(getStatusName(inc.status)) != sf) continue;
+            if (!q.isEmpty()) {
+                QString hay = QString::fromStdString(std::to_string(inc.id) + " " + inc.type + " " +
+                                                 inc.location + " " + inc.agencyId + " " + inc.description).toLower();
+                if (!hay.contains(q)) continue;
+            }
+            filtered.push_back(inc);
+        }
+        incTable->setRowCount(static_cast<int>(filtered.size()));
+        for (int i = 0; i < static_cast<int>(filtered.size()); i++) {
+            const auto& inc = filtered[i];
+            auto* idIt = new QTableWidgetItem;
+            idIt->setData(Qt::DisplayRole, inc.id);
+            incTable->setItem(i, 0, idIt);
+            incTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(inc.type)));
+            incTable->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(inc.location)));
+            auto* pIt = new QTableWidgetItem(QString::fromStdString(getPriorityName(inc.priority)));
+            pIt->setForeground(colorForPriorityName(inc.priority));
+            incTable->setItem(i, 3, pIt);
+            auto* sIt = new QTableWidgetItem(QString::fromStdString(getStatusName(inc.status)));
+            sIt->setForeground(colorForStatusName(inc.status));
+            incTable->setItem(i, 4, sIt);
+            incTable->setItem(i, 5, new QTableWidgetItem(QString::fromStdString(inc.agencyId)));
+            incTable->setItem(i, 6, new QTableWidgetItem(QString::fromStdString(inc.registrationTime)));
+            incTable->setItem(i, 7, new QTableWidgetItem(QString::number(inc.estimatedBurstSec)));
+        }
+        incTable->setSortingEnabled(true);
+
+        if (refreshIncidentDetail) refreshIncidentDetail();
+
+        // Alerts Table
+        QString af = alertFilter->currentText();
+        std::vector<Alert> visAlerts;
+        for (const auto& a : gAlerts) {
+            if (af == "Active Only" && a.status != "Active") continue;
+            if (af == "Acknowledged" && a.status != "Acknowledged") continue;
+            if (af == "Resolved" && a.status != "Resolved") continue;
+            visAlerts.push_back(a);
+        }
+        alertTable->setRowCount(static_cast<int>(visAlerts.size()));
+        for (int i = 0; i < static_cast<int>(visAlerts.size()); i++) {
+            const auto& a = visAlerts[i];
+            alertTable->setItem(i, 0, new QTableWidgetItem(QString::number(a.id)));
+            alertTable->setItem(i, 1, new QTableWidgetItem(a.incidentId == 0 ? "Manual" : QString::number(a.incidentId)));
+            alertTable->setItem(i, 2, new QTableWidgetItem(a.type));
+            alertTable->setItem(i, 3, new QTableWidgetItem(a.severity));
+            alertTable->setItem(i, 4, new QTableWidgetItem(a.location));
+            alertTable->setItem(i, 5, new QTableWidgetItem(a.status));
+            alertTable->setItem(i, 6, new QTableWidgetItem(a.date));
+            alertTable->setItem(i, 7, new QTableWidgetItem(a.description));
+        }
+
+        // Analytics KPIs & breakdown
+        if (anAvgWaitLbl) {
+            anAvgWaitLbl->setText(waitCount > 0 ? QString::number(waitSum / waitCount, 'f', 1) + " s" : "0.0 s");
+            anAvgRespLbl->setText(QString::number(avgRespMin, 'f', 1) + " m");
+            anDelayedLbl->setText(QString::number(delayedCount));
+            double util = totalVehicles > 0 ? (static_cast<double>(assignedVeh) * 100.0 / totalVehicles) : 0.0;
+            anFleetUtilLbl->setText(QString::number(util, 'f', 0) + "%");
+        }
+        if (anBreakdownTable) {
+            anBreakdownTable->setRowCount(static_cast<int>(byType.size() + bySev.size()));
+            int row = 0;
+            for (const auto& kv : bySev) {
+                anBreakdownTable->setItem(row, 0, new QTableWidgetItem("Severity"));
+                anBreakdownTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(kv.first)));
+                anBreakdownTable->setItem(row, 2, new QTableWidgetItem(QString::number(kv.second)));
+                row++;
+            }
+            for (const auto& kv : byType) {
+                anBreakdownTable->setItem(row, 0, new QTableWidgetItem("Incident Type"));
+                anBreakdownTable->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(kv.first)));
+                anBreakdownTable->setItem(row, 2, new QTableWidgetItem(QString::number(kv.second)));
+                row++;
+            }
+        }
+
+        // OS & System Health Telemetry
+        auto tel = threadManager.getTelemetry();
+        if (osParentPidLbl) {
+            osParentPidLbl->setText(QString::number(::getpid()));
+            osStackLbl->setText(QString::number(tel.intakeStackSizeBytes / 1024) + " KB");
+            osQueueLbl->setText(QString("%1 / %2").arg(tel.currentQueueSize).arg(tel.queueCapacity));
+            osSemLbl->setText(QString("%1 / %2").arg(tel.emptySlotsCount).arg(tel.filledSlotsCount));
+            osProcessedLbl->setText(QString::number(tel.processedTotal));
+            osSigUsr1Lbl->setText(QString::number(getSigusr1Count()));
+            osSigIntLbl->setText(QString::number(getSigintCount()));
+            osDbHealthLbl->setText(EocDatabase::instance().isOpen() ? "SQLite ONLINE" : "OFFLINE");
+        }
+        if (workerTable) {
+            auto ph = getWorkerProcessHistory();
+            workerTable->setRowCount(static_cast<int>(ph.size()));
+            for (int i = 0; i < static_cast<int>(ph.size()); i++) {
+                const auto& r = ph[ph.size() - 1 - i];
+                workerTable->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(r.timestamp)));
+                workerTable->setItem(i, 1, new QTableWidgetItem(QString::number(r.incidentId)));
+                workerTable->setItem(i, 2, new QTableWidgetItem(QString::number(r.parentPid)));
+                workerTable->setItem(i, 3, new QTableWidgetItem(QString::number(r.childPid)));
+                workerTable->setItem(i, 4, new QTableWidgetItem(QString::number(r.exitCode)));
+                workerTable->setItem(i, 5, new QTableWidgetItem(QString::number(r.durationMs)));
+                workerTable->setItem(i, 6, new QTableWidgetItem(QString::fromStdString(r.success ? r.workerOutput : r.errorMessage)));
+            }
+        }
+        if (fifoTable) {
+            auto fh = getFifoSendHistory();
+            fifoTable->setRowCount(static_cast<int>(fh.size()));
+            for (int i = 0; i < static_cast<int>(fh.size()); i++) {
+                const auto& f = fh[fh.size() - 1 - i];
+                fifoTable->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(f.timestamp)));
+                fifoTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(f.fifoPath)));
+                fifoTable->setItem(i, 2, new QTableWidgetItem(f.success ? "SENT" : "ERROR"));
+                fifoTable->setItem(i, 3, new QTableWidgetItem(QString::fromStdString(f.success ? f.payload : f.errorMessage)));
+            }
+        }
+        if (logTable && logCategoryFilter) {
+            auto events = EventLogger::instance().getEvents(200);
+            QString catF = logCategoryFilter->currentText();
+            std::vector<SystemEvent> filtEv;
+            for (auto it = events.rbegin(); it != events.rend(); ++it) {
+                if (catF != "ALL" && QString::fromStdString(it->category) != catF) continue;
+                filtEv.push_back(*it);
+            }
+            logTable->setRowCount(static_cast<int>(filtEv.size()));
+            for (int i = 0; i < static_cast<int>(filtEv.size()); i++) {
+                const auto& ev = filtEv[i];
+                logTable->setItem(i, 0, new QTableWidgetItem(QString::number(ev.sequenceId)));
+                logTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(ev.timestamp)));
+                logTable->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(ev.category)));
+                logTable->setItem(i, 3, new QTableWidgetItem(QString::fromStdString(ev.level)));
+                logTable->setItem(i, 4, new QTableWidgetItem(QString::fromStdString(ev.message)));
+            }
+        }
+
+        if (settingsProvidersTable) {
+            auto provs = EnvConfig::instance().getProviderStatuses();
+            settingsProvidersTable->setRowCount(static_cast<int>(provs.size()));
+            for (int i = 0; i < static_cast<int>(provs.size()); i++) {
+                const auto& p = provs[i];
+                settingsProvidersTable->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(p.providerName)));
+                settingsProvidersTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(p.category)));
+                settingsProvidersTable->setItem(i, 2, new QTableWidgetItem(p.requiresKey ? QString::fromStdString(p.envVarName) : "Public (No Key)"));
+                auto* cfgIt = new QTableWidgetItem(p.configured ? "CONFIGURED / READY" : "NOT CONFIGURED");
+                cfgIt->setForeground(p.configured ? QColor("#10B981") : QColor("#F59E0B"));
+                settingsProvidersTable->setItem(i, 3, cfgIt);
+                settingsProvidersTable->setItem(i, 4, new QTableWidgetItem(QString::fromStdString(p.notes)));
+            }
+        }
+
+        if (aiPanel) aiPanel->refresh();
+        if (liveIntelPanel) liveIntelPanel->refresh();
+        if (mapPanel) mapPanel->refresh();
+        if (copilotPanel) copilotPanel->refreshContextIncidents();
+        if (fleetPanel) fleetPanel->refresh();
+        if (coordPanel) coordPanel->refresh();
+        if (notifPanel) notifPanel->refresh();
+        if (authPanel) authPanel->refresh();
+    };
+
+    // =========================================================================
+    // PAGES 2..7 (Modular Panels)
+    // =========================================================================
+    aiPanel = new AiIntelligencePanel(refreshAll, canPerform, currentOpName, getExtHazardStrings);
+    stack->addWidget(aiPanel);  // Index 2
+
+    liveIntelPanel = new LiveIntelPanel(&externalService, refreshAll, canPerform);
+    stack->addWidget(liveIntelPanel);  // Index 3
+
+    mapPanel = new CommandMapPanel(&externalService);
+    stack->addWidget(mapPanel);  // Index 4
+
+    copilotPanel = new CopilotPanel(refreshAll, getCopilotExtBriefs);
+    stack->addWidget(copilotPanel);  // Index 5
+
+    fleetPanel = new FleetPanel(refreshAll);
+    stack->addWidget(fleetPanel);  // Index 6
+
+    coordPanel = new CoordinationPanel(refreshAll);
+    stack->addWidget(coordPanel);  // Index 7
+
+    // =========================================================================
+    // PAGE 8: ANALYTICS & REPORTS (Scheduling Lab + Operational Analytics)
+    // =========================================================================
+    QWidget* analyticsPage = new QWidget;
+    QVBoxLayout* anLay = new QVBoxLayout(analyticsPage);
+    anLay->setContentsMargins(0, 0, 0, 0);
+    QTabWidget* anTabs = new QTabWidget;
+    anTabs->setStyleSheet(incTabs->styleSheet());
+
+    QWidget* schedTab = new QWidget;
+    QVBoxLayout* schedLay = new QVBoxLayout(schedTab);
+    QHBoxLayout* schedCtrl = new QHBoxLayout;
+    QComboBox* algCombo = new QComboBox;
+    algCombo->addItems({"FCFS", "Priority Scheduling", "Round Robin", "Shortest Job First (SJF)"});
+    QSpinBox* quantumSpin = new QSpinBox;
+    quantumSpin->setRange(1, 20); quantumSpin->setValue(4); quantumSpin->setPrefix("Quantum: ");
+    QComboBox* dataSourceCombo = new QComboBox;
+    dataSourceCombo->addItems({"Current Live Incidents", "Benchmark Sample (12 Incidents)"});
+    QPushButton* runSimBtn = createActionButton("Run Schedule Simulation", "#2563EB");
+    QPushButton* runExpBtn = createActionButton("Run X-vs-Y Performance Experiment", "#0D9488");
+    schedCtrl->addWidget(algCombo); schedCtrl->addWidget(quantumSpin); schedCtrl->addWidget(dataSourceCombo);
+    schedCtrl->addWidget(runSimBtn); schedCtrl->addWidget(runExpBtn);
+    schedLay->addLayout(schedCtrl);
+
+    QHBoxLayout* schedMetrics = new QHBoxLayout;
+    schedMetrics->addWidget(createKpiCard("AVG WAITING (s)", "#38BDF8", simAvgWaitLbl));
+    schedMetrics->addWidget(createKpiCard("AVG TURNAROUND (s)", "#A855F7", simAvgTurnLbl));
+    schedMetrics->addWidget(createKpiCard("MAKESPAN (s)", "#F59E0B", simTotalDurLbl));
+    schedMetrics->addWidget(createKpiCard("BEST ALGORITHM (X vs Y)", "#10B981", expBestLbl));
+    schedLay->addLayout(schedMetrics);
+
+    ganttChart = new ScheduleGanttWidget;
+    schedLay->addWidget(ganttChart);
+    QSplitter* schedBottomSplit = new QSplitter(Qt::Horizontal);
+    schedStepsTable = new QTableWidget(0, 7);
+    schedStepsTable->setHorizontalHeaderLabels({"ID", "Type", "Priority", "Burst", "Start-End", "Wait (s)", "Reason"});
+    styleTable(schedStepsTable);
+    schedBottomSplit->addWidget(schedStepsTable);
+    QWidget* expRight = new QWidget;
+    QVBoxLayout* expRightLay = new QVBoxLayout(expRight);
+    expRightLay->setContentsMargins(0, 0, 0, 0);
+    expChart = new ExperimentComparisonChartWidget;
+    expSummaryLbl = new QLabel("Run X-vs-Y experiment to compare FCFS, Priority, Round Robin, and SJF.");
+    expSummaryLbl->setWordWrap(true);
+    expRightLay->addWidget(expChart, 1);
+    expRightLay->addWidget(expSummaryLbl);
+    schedBottomSplit->addWidget(expRight);
+    schedLay->addWidget(schedBottomSplit, 1);
+    anTabs->addTab(schedTab, "CPU & Incident Scheduling Benchmarks");
+
+    QWidget* repTab = new QWidget;
+    QVBoxLayout* repLay = new QVBoxLayout(repTab);
+    QHBoxLayout* repCards = new QHBoxLayout;
+    repCards->addWidget(createKpiCard("AVG INCIDENT WAIT", "#38BDF8", anAvgWaitLbl));
+    repCards->addWidget(createKpiCard("AVG FLEET RESPONSE", "#A855F7", anAvgRespLbl));
+    repCards->addWidget(createKpiCard("DELAYED (>10 min)", "#EF4444", anDelayedLbl));
+    repCards->addWidget(createKpiCard("FLEET UTILISATION", "#10B981", anFleetUtilLbl));
+    repLay->addLayout(repCards);
+    anBreakdownTable = new QTableWidget(0, 3);
+    anBreakdownTable->setHorizontalHeaderLabels({"Dimension", "Category", "Actual Record Count"});
+    styleTable(anBreakdownTable);
+    repLay->addWidget(anBreakdownTable, 1);
+    anTabs->addTab(repTab, "Operational Analytics");
+
+    anLay->addWidget(anTabs);
+    stack->addWidget(analyticsPage);  // Index 8
+
+    // =========================================================================
+    // PAGE 9: NOTIFICATIONS, PAGE 10: USER & ROLE MANAGEMENT
+    // =========================================================================
+    notifPanel = new NotificationsPanel(refreshAll);
+    stack->addWidget(notifPanel);  // Index 9
+
+    authPanel = new AuthAdminPanel(refreshAll);
+    stack->addWidget(authPanel);  // Index 10
+
+    // =========================================================================
+    // PAGE 11: SYSTEM HEALTH & OS PROCESS/IPC/THREAD MONITOR
+    // =========================================================================
+    QWidget* healthPage = new QWidget;
+    QVBoxLayout* procLay = new QVBoxLayout(healthPage);
+    procLay->setContentsMargins(0, 0, 0, 0);
+    procLay->setSpacing(10);
+
+    QGridLayout* osCards = new QGridLayout;
+    osCards->addWidget(createKpiCard("PARENT PID", "#38BDB0", osParentPidLbl), 0, 0);
+    osCards->addWidget(createKpiCard("INTAKE STACK SIZE", "#A855F7", osStackLbl), 0, 1);
+    osCards->addWidget(createKpiCard("SHARED QUEUE (cap 12)", "#38BDF8", osQueueLbl), 0, 2);
+    osCards->addWidget(createKpiCard("SEMAPHORES (empty/filled)", "#F59E0B", osSemLbl), 0, 3);
+    osCards->addWidget(createKpiCard("THREADS PROCESSED", "#10B981", osProcessedLbl), 1, 0);
+    osCards->addWidget(createKpiCard("SIGUSR1 DELIVERED", "#EF4444", osSigUsr1Lbl), 1, 1);
+    osCards->addWidget(createKpiCard("SIGINT DELIVERED", "#F97316", osSigIntLbl), 1, 2);
+    osCards->addWidget(createKpiCard("DATABASE STATUS", "#10B981", osDbHealthLbl), 1, 3);
+    procLay->addLayout(osCards);
+
+    QHBoxLayout* osActions = new QHBoxLayout;
+    QPushButton* osRunWorkerBtn = createActionButton("Fork/Exec Worker (Latest Pending)", "#0284C7");
+    QPushButton* osBatchThreadBtn = createActionButton("Stress-Test Threads", "#7C3AED");
+    QPushButton* osSigUsr1Btn = createActionButton("Send SIGUSR1 Alert", "#DC2626");
+    QPushButton* osSendFifoBtn = createActionButton("Send Latest via Named FIFO", "#D97706");
+    logCategoryFilter = new QComboBox;
+    logCategoryFilter->addItems({"ALL", "INCIDENT", "AI", "INTEL", "SCHEDULER", "PROCESS", "IPC", "SIGNAL", "THREAD", "SYNC", "DATABASE", "ERROR"});
+    osActions->addWidget(osRunWorkerBtn); osActions->addWidget(osBatchThreadBtn);
+    osActions->addWidget(osSigUsr1Btn); osActions->addWidget(osSendFifoBtn);
+    osActions->addStretch();
+    osActions->addWidget(new QLabel("Log Filter:"));
+    osActions->addWidget(logCategoryFilter);
+    procLay->addLayout(osActions);
+
+    QSplitter* osTablesSplit = new QSplitter(Qt::Vertical);
+    workerTable = new QTableWidget(0, 7);
+    workerTable->setHorizontalHeaderLabels({"Time", "Incident", "PPID", "Child PID", "Exit", "ms", "Pipe Payload / Error"});
+    styleTable(workerTable);
+    osTablesSplit->addWidget(workerTable);
+
+    fifoTable = new QTableWidget(0, 4);
+    fifoTable->setHorizontalHeaderLabels({"Time", "FIFO Path", "Result", "Payload / Error"});
+    styleTable(fifoTable);
+    osTablesSplit->addWidget(fifoTable);
+
+    logTable = new QTableWidget(0, 5);
+    logTable->setHorizontalHeaderLabels({"Seq", "Time", "Category", "Level", "Event Details"});
+    styleTable(logTable);
+    osTablesSplit->addWidget(logTable);
+    procLay->addWidget(osTablesSplit, 1);
+    stack->addWidget(healthPage);  // Index 11
+
+    // =========================================================================
+    // PAGE 12: SETTINGS & API INTEGRATIONS CONFIGURATION
+    // =========================================================================
+    QWidget* settingsPage = new QWidget;
+    QVBoxLayout* setLay = new QVBoxLayout(settingsPage);
+    setLay->setContentsMargins(0, 0, 0, 0);
+    setLay->setSpacing(10);
+    QLabel* setInfo = new QLabel(
+        "API keys are loaded strictly from environment variables or an untracked local .env file (never hardcoded in source).\n"
+        "Unconfigured credentialed providers remain clearly marked NOT CONFIGURED."
+    );
+    setInfo->setWordWrap(true);
+    setInfo->setStyleSheet("background-color: #18243C; padding: 10px; border-radius: 8px; color: #CBD5E1;");
+    setLay->addWidget(setInfo);
+
+    settingsProvidersTable = new QTableWidget(0, 5);
+    settingsProvidersTable->setHorizontalHeaderLabels({"Provider", "Category", "Env Variable", "Status", "Notes"});
+    styleTable(settingsProvidersTable);
+    setLay->addWidget(settingsProvidersTable, 1);
+    stack->addWidget(settingsPage);  // Index 12
+    resources = new ResourcePanel(fleetPanel->dispatchManager(), refreshAll);
+    stack->addWidget(resources);  // Index 13
+
+    // =========================================================================
+    // NAVIGATION & CONNECTIONS
+    // =========================================================================
+    for (size_t idx = 0; idx < navButtons.size(); idx++) {
+        QPushButton* btn = navButtons[idx];
+        QObject::connect(btn, &QPushButton::clicked, [&, idx, btn]() {
+            if (idx == 8 && !canPerform("view_analytics")) {
+                QMessageBox::warning(&window, "Access Restricted", "VIEWER role does not have analytics/reporting permission.");
+                nav0->setChecked(true);
+                btn->setChecked(false);
+                return;
+            }
+            for (auto* b : navButtons) b->setChecked(b == btn);
+            pageHeading->setText(idx == 13 ? "Resource & Shelter Management" : btn->text().trimmed());
+            stack->setCurrentIndex(static_cast<int>(idx));
+            refreshAll();
+        });
+    }
+
+    QObject::connect(logoutBtn, &QPushButton::clicked, [&]() {
+        AuthManager::instance().logout();
+        if (!showLoginDialog(&window)) {
+            app.quit();
+            return;
+        }
+        refreshAll();
+    });
+
+    auto getSelectedIdFromTable = [&](QTableWidget* tbl) -> int {
+        int r = tbl->currentRow();
+        if (r < 0 || !tbl->item(r, 0)) return -1;
+        return tbl->item(r, 0)->text().toInt();
+    };
+
+    // WORKFLOW A: Register Incident -> Validate -> Save -> AI Analysis -> Notification -> Map/Dashboard
+    auto openAddIncidentDialog = [&]() {
+        if (!canPerform("create_incident")) {
+            QMessageBox::warning(&window, "Permission Denied",
+                                 "Only INCIDENT_MANAGER, EMERGENCY_COMMANDER, or SUPER_ADMIN can register incidents.");
+            return;
+        }
+        QDialog dlg(&window);
+        dlg.setWindowTitle("Register Emergency Incident (Workflow A)");
+        dlg.resize(470, 440);
+        QVBoxLayout* lay = new QVBoxLayout(&dlg);
+        QFormLayout* form = new QFormLayout;
+
+        QComboBox* typeInput = new QComboBox;
+        typeInput->setEditable(true);
+        typeInput->addItems({"Fire", "Medical Emergency", "Earthquake", "Flood", "Traffic Accident", "Landslide", "Other"});
+        QLineEdit* locInput = new QLineEdit;
+        QTextEdit* descInput = new QTextEdit;
+        descInput->setMaximumHeight(95);
+        QComboBox* prioInput = new QComboBox;
+        prioInput->addItems({"Critical", "High", "Medium", "Low"});
+        QDoubleSpinBox* latIn = new QDoubleSpinBox; latIn->setRange(-90.0, 90.0); latIn->setDecimals(5); latIn->setValue(0.0);
+        QDoubleSpinBox* lonIn = new QDoubleSpinBox; lonIn->setRange(-180.0, 180.0); lonIn->setDecimals(5); lonIn->setValue(0.0);
+        QCheckBox* useCoord = new QCheckBox("Attach explicit GPS coordinates");
+        QSpinBox* burstInput = new QSpinBox; burstInput->setRange(1, 60); burstInput->setValue(8); burstInput->setSuffix(" s");
 
         form->addRow("Incident Type:", typeInput);
-        form->addRow("Location:", locationInput);
-        form->addRow("Description:", descriptionInput);
-        form->addRow("Priority:", priorityInput);
+        form->addRow("Location:", locInput);
+        form->addRow("Description:", descInput);
+        form->addRow("Manual Priority:", prioInput);
+        form->addRow(useCoord);
+        form->addRow("Latitude / Longitude:", [&]() {
+            QWidget* w = new QWidget;
+            QHBoxLayout* h = new QHBoxLayout(w); h->setContentsMargins(0,0,0,0);
+            h->addWidget(latIn); h->addWidget(lonIn);
+            return w;
+        }());
+        form->addRow("Est. Service Burst:", burstInput);
+        lay->addLayout(form);
 
-        dialogLayout->addLayout(form);
+        QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+        lay->addWidget(btns);
+        QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        QObject::connect(btns, &QDialogButtonBox::accepted, [&]() {
+            Incident item;
+            item.type = typeInput->currentText().trimmed().toStdString();
+            item.location = locInput->text().trimmed().toStdString();
+            item.description = descInput->toPlainText().trimmed().toStdString();
+            item.priority = static_cast<Priority>(prioInput->currentIndex() + 1);
+            item.estimatedBurstSec = burstInput->value();
+            item.agencyId = AuthManager::instance().currentUser().agencyId;
+            item.hasCoordinates = useCoord->isChecked();
+            item.latitude = latIn->value();
+            item.longitude = lonIn->value();
 
-        QDialogButtonBox *buttons = new QDialogButtonBox(
-            QDialogButtonBox::Save | QDialogButtonBox::Cancel
-        );
-
-        dialogLayout->addWidget(buttons);
-
-        QObject::connect(
-            buttons, &QDialogButtonBox::rejected,
-            &dialog, &QDialog::reject
-        );
-
-        QObject::connect(
-            buttons, &QDialogButtonBox::accepted,
-            [&]() {
-
-                if (typeInput->text().trimmed().isEmpty() ||
-                    locationInput->text().trimmed().isEmpty() ||
-                    descriptionInput->toPlainText().trimmed().isEmpty()) {
-
-                    QMessageBox::warning(
-                        &dialog,
-                        "Missing Information",
-                        "Please fill in all incident details."
-                    );
-
-                    return;
-                }
-
-                Incident item;
-
-                item.type = typeInput->text().trimmed().toStdString();
-                item.location = locationInput->text().trimmed().toStdString();
-
-                item.description =
-                    descriptionInput->toPlainText().trimmed().toStdString();
-
-                item.priority = static_cast<Priority>(
-                    priorityInput->currentIndex() + 1
-                );
-
-                item.status = PENDING;
-
-                if (addIncidentRecord(item)) {
-
-                    const Incident *savedIncidents = getIncidents();
-                    int count = getIncidentCount();
-                    int incidentId = savedIncidents[count - 1].id;
-
-                    // Automatically create an alert for critical incidents
-
-                    if (item.priority == CRITICAL) {
-
-                        int newAlertId = 1;
-
-                        for (const auto &a : alerts) {
-                            if (a.id >= newAlertId)
-                                newAlertId = a.id + 1;
-                        }
-
-                        Alert newAlert;
-
-                        newAlert.id = newAlertId;
-                        newAlert.incidentId = incidentId;
-                        newAlert.type =
-                            QString::fromStdString(item.type);
-                        newAlert.severity = "Critical";
-                        newAlert.location =
-                            QString::fromStdString(item.location);
-                        newAlert.description =
-                            QString::fromStdString(item.description);
-                        newAlert.status = "Active";
-                        newAlert.date =
-                            QDateTime::currentDateTime().toString(
-                                "dd-MM-yyyy hh:mm AP"
-                            );
-
-                        alerts.push_back(newAlert);
-                        saveAlerts();
-
-                        QMessageBox::information(
-                            &dialog,
-                            "Emergency Alert Created",
-                            "Critical incident registered successfully.\n"
-                            "An emergency alert has also been generated."
-                        );
-                    }
-                    else {
-                        QMessageBox::information(
-                            &dialog,
-                            "Success",
-                            "Incident added successfully!"
-                        );
-                    }
-
-                    refreshDashboard();
-                    dialog.accept();
-                }
-                else {
-                    QMessageBox::warning(
-                        &dialog,
-                        "Error",
-                        "Incident limit reached!"
-                    );
+            if (!item.hasCoordinates) {
+                GeoLookupResult geo;
+                if (externalService.lookupLocalVerifiedCity(item.location, geo)) {
+                    item.latitude = geo.latitude;
+                    item.longitude = geo.longitude;
+                    item.hasCoordinates = true;
                 }
             }
-        );
 
-        dialog.exec();
-    });
-
-    // Dashboard Button
-
-    QObject::connect(dashboardButton, &QPushButton::clicked, [&]() {
-        heading->setText("Dashboard Overview");
-    });
-  
-// FCFS Scheduling
-
-
-// Priority Scheduling
-
-QObject::connect(priorityButton, &QPushButton::clicked, [&]() {
-
-    Incident processedIncident;
-
-    if (processNextPriority(processedIncident)) {
-
-        refreshDashboard();
-
-        QMessageBox::information(
-            &window,
-            "Priority Scheduling",
-            QString::fromStdString(
-                "Incident ID: " + to_string(processedIncident.id) +
-                "\nType: " + processedIncident.type +
-                "\nPriority: " + getPriorityName(processedIncident.priority) +
-                "\nLocation: " + processedIncident.location +
-                "\nStatus: In Progress"
-            )
-        );
-    }
-    else {
-        QMessageBox::information(
-            &window,
-            "Priority Scheduling",
-            "No pending incidents available!"
-        );
-    }
-});
-
-// Complete Incident
-
-QObject::connect(completeButton, &QPushButton::clicked, [&]() {
-
-    int id = getSelectedIncidentId();
-
-    if (id == -1)
-        return;
-
-    const Incident* incidents = getIncidents();
-    int count = getIncidentCount();
-
-    for (int i = 0; i < count; i++) {
-
-        if (incidents[i].id == id) {
-
-            if (incidents[i].status != IN_PROGRESS) {
-
-                QMessageBox::warning(
-                    &window,
-                    "Invalid Status",
-                    "Only In Progress incidents can be completed."
-                );
-
+            int newId = 0;
+            bool sigSent = false;
+            std::string err;
+            if (!registerIncidentWithAlerts(item, &newId, &sigSent, &err)) {
+                QMessageBox::warning(&dlg, "Validation Error", QString::fromStdString(err));
                 return;
             }
 
-            if (updateIncidentStatusById(id, RESOLVED)) {
+            Incident saved;
+            getIncidentById(newId, saved);
+            auto ai = IncidentIntelligenceEngine::instance().analyzeIncident(
+                saved, getVehiclesSnapshot(), externalService.getActiveHazardSummaries()
+            );
+            IncidentIntelligenceEngine::instance().saveAssessment(ai);
 
-                refreshDashboard();
-
-                QMessageBox::information(
-                    &window,
-                    "Incident Completed",
-                    "Incident #" + QString::number(id) +
-                    " has been successfully resolved."
-                );
-            }
-
-            return;
-        }
-    }
-});
-
-
- // Run Incident Worker
-
-QObject::connect(processButton, &QPushButton::clicked, [&]() {
-
-    int id = getSelectedIncidentId();
-
-    if (id == -1)
-        return;
-
-    const Incident* incidents = getIncidents();
-    int count = getIncidentCount();
-
-    for (int i = 0; i < count; i++) {
-
-        if (incidents[i].id == id) {
-
-            bool result = runIncidentWorker(incidents[i]);
-
-            if (result) {
-
-                QMessageBox::information(
-                    &window,
-                    "Worker Process",
-                    "Incident #" + QString::number(id) +
-                    "\n\nChild process created successfully."
-                    "\nExecution completed."
-                    "\nChild process reaped using waitpid()."
-                );
-            }
-            else {
-
-                QMessageBox::warning(
-                    &window,
-                    "Process Error",
-                    "Failed to execute incident worker."
-                );
-            }
-
-            return;
-        }
-    }
-});
-
-
-// Send Incident to Fleet Dispatcher through FIFO
-
-QObject::connect(dispatchButton, &QPushButton::clicked, [&]() {
-
-    int id = getSelectedIncidentId();
-
-    if (id == -1)
-        return;
-
-    const Incident* incidents = getIncidents();
-    int count = getIncidentCount();
-
-    for (int i = 0; i < count; i++) {
-
-        if (incidents[i].id == id) {
-
-            if (sendIncidentToFleet(incidents[i])) {
-
-                QMessageBox::information(
-                    &window,
-                    "Fleet Dispatch",
-                    "Incident #" + QString::number(id) +
-                    " successfully sent to Fleet Dispatcher!"
-                );
-
-            } else {
-
-                QMessageBox::warning(
-                    &window,
-                    "Fleet Dispatcher Offline",
-                    "Start the Fleet Dispatcher receiver first."
-                );
-            }
-
-            return;
-        }
-    }
-});
-
-    // Fleet Management
-
-    QObject::connect(fleetButton, &QPushButton::clicked, [&]() {
-
-        QDialog fleetDialog(&window);
-        fleetDialog.setWindowTitle("Fleet Management");
-        fleetDialog.resize(400, 300);
-
-        QVBoxLayout *layout = new QVBoxLayout(&fleetDialog);
-
-        QLabel *title = new QLabel("FLEET MANAGEMENT");
-        title->setStyleSheet(
-            "color: #38BDB0; font-size: 20px; font-weight: bold;"
-        );
-
-        QPushButton *addButton = new QPushButton("Add Vehicle");
-        QPushButton *viewButton = new QPushButton("View Vehicles");
-        QPushButton *assignButton = new QPushButton("Assign Vehicle");
-        QPushButton *releaseButton = new QPushButton("Release Vehicle");
-
-        layout->addWidget(title);
-        layout->addWidget(addButton);
-        layout->addWidget(viewButton);
-        layout->addWidget(assignButton);
-        layout->addWidget(releaseButton);
-
-        // Add Vehicle
-
-        QObject::connect(addButton, &QPushButton::clicked, [&]() {
-
-            QDialog addDialog(&fleetDialog);
-            addDialog.setWindowTitle("Add Vehicle");
-
-            QVBoxLayout *addLayout = new QVBoxLayout(&addDialog);
-            QFormLayout *form = new QFormLayout;
-
-            QLineEdit *typeInput = new QLineEdit;
-            QLineEdit *locationInput = new QLineEdit;
-
-            form->addRow("Vehicle Type:", typeInput);
-            form->addRow("Location:", locationInput);
-
-            addLayout->addLayout(form);
-
-            QDialogButtonBox *buttons = new QDialogButtonBox(
-                QDialogButtonBox::Save | QDialogButtonBox::Cancel
+            NotificationCenter::instance().pushNotification(
+                "inc_reg_" + std::to_string(newId),
+                getPriorityName(saved.priority),
+                "INCIDENT",
+                "New " + getPriorityName(saved.priority) + " Incident #" + std::to_string(newId) + " (" + saved.type + ")",
+                "Location: " + saved.location + " | AI Suggested: " + getPriorityName(ai.recommendedSeverity) +
+                    " (" + std::to_string(static_cast<int>(ai.confidence * 100)) + "% conf)",
+                "ALL",
+                newId
             );
 
-            addLayout->addWidget(buttons);
-
-            QObject::connect(
-                buttons, &QDialogButtonBox::rejected,
-                &addDialog, &QDialog::reject
-            );
-
-            QObject::connect(buttons, &QDialogButtonBox::accepted, [&]() {
-
-                if (typeInput->text().trimmed().isEmpty() ||
-                    locationInput->text().trimmed().isEmpty()) {
-
-                    QMessageBox::warning(
-                        &addDialog, "Error", "Please fill in all fields."
-                    );
-
-                    return;
-                }
-
-                Vehicle v;
-
-                v.type = typeInput->text().trimmed().toStdString();
-                v.location = locationInput->text().trimmed().toStdString();
-
-                if (addVehicleRecord(v)) {
-
-                    refreshDashboard();
-
-                    QMessageBox::information(
-                        &addDialog, "Success",
-                        "Vehicle added successfully!"
-                    );
-
-                    addDialog.accept();
-                }
-                else {
-                    QMessageBox::warning(
-                        &addDialog, "Error", "Vehicle limit reached!"
-                    );
-                }
-            });
-
-            addDialog.exec();
-        });
-
-        // View Vehicles
-
-        QObject::connect(viewButton, &QPushButton::clicked, [&]() {
-
-            QDialog viewDialog(&fleetDialog);
-            viewDialog.setWindowTitle("Registered Vehicles");
-            viewDialog.resize(600, 350);
-
-            QVBoxLayout *viewLayout = new QVBoxLayout(&viewDialog);
-
-            const Vehicle *vehicles = getVehicles();
-            int count = getVehicleCount();
-
-            QTableWidget *vehicleTable = new QTableWidget(count, 4);
-
-            vehicleTable->setHorizontalHeaderLabels(
-                {"ID", "Type", "Location", "Status"}
-            );
-
-            for (int i = 0; i < count; i++) {
-
-                vehicleTable->setItem(
-                    i, 0,
-                    new QTableWidgetItem(QString::number(vehicles[i].id))
-                );
-
-                vehicleTable->setItem(
-                    i, 1,
-                    new QTableWidgetItem(
-                        QString::fromStdString(vehicles[i].type))
-                );
-
-                vehicleTable->setItem(
-                    i, 2,
-                    new QTableWidgetItem(
-                        QString::fromStdString(vehicles[i].location))
-                );
-
-                QString status = vehicles[i].status == AVAILABLE
-                    ? "Available" : "Assigned";
-
-                vehicleTable->setItem(
-                    i, 3, new QTableWidgetItem(status)
-                );
-            }
-
-            vehicleTable->horizontalHeader()->setSectionResizeMode(
-                QHeaderView::Stretch
-            );
-
-            vehicleTable->verticalHeader()->setVisible(false);
-
-            vehicleTable->setEditTriggers(
-                QAbstractItemView::NoEditTriggers
-            );
-
-            viewLayout->addWidget(vehicleTable);
-            viewDialog.exec();
-        });
-
-        // Assign Vehicle
-
-        QObject::connect(assignButton, &QPushButton::clicked, [&]() {
-
-            if (getVehicleCount() == 0) {
-                QMessageBox::warning(
-                    &fleetDialog, "Error", "No vehicles available."
-                );
-
-                return;
-            }
-
-            if (getIncidentCount() == 0) {
-                QMessageBox::warning(
-                    &fleetDialog, "Error", "No incidents registered."
-                );
-
-                return;
-            }
-
-            int vehicleId = QInputDialog::getInt(
-                &fleetDialog,
-                "Assign Vehicle",
-                "Enter Vehicle ID:",
-                1, 1, getVehicleCount(), 1
-            );
-
-            int incidentId = QInputDialog::getInt(
-                &fleetDialog,
-                "Assign Vehicle",
-                "Enter Incident ID:",
-                1, 1, getIncidentCount(), 1
-            );
-
-            if (assignVehicleRecord(vehicleId, incidentId)) {
-
-                refreshDashboard();
-
-                QMessageBox::information(
-                    &fleetDialog, "Success",
-                    "Vehicle assigned successfully!"
-                );
-            }
-            else {
-                QMessageBox::warning(
-                    &fleetDialog, "Error",
-                    "Assignment failed. Check vehicle and incident IDs."
-                );
-            }
-        });
-
-        // Release Vehicle
-
-        QObject::connect(releaseButton, &QPushButton::clicked, [&]() {
-
-            if (getVehicleCount() == 0) {
-                QMessageBox::warning(
-                    &fleetDialog, "Error", "No vehicles registered."
-                );
-
-                return;
-            }
-
-            int vehicleId = QInputDialog::getInt(
-                &fleetDialog,
-                "Release Vehicle",
-                "Enter Vehicle ID:",
-                1, 1, getVehicleCount(), 1
-            );
-
-            if (releaseVehicleRecord(vehicleId)) {
-
-                refreshDashboard();
-
-                QMessageBox::information(
-                    &fleetDialog, "Success",
-                    "Vehicle released successfully!"
-                );
-            }
-            else {
-                QMessageBox::warning(
-                    &fleetDialog, "Error",
-                    "Release failed. Check vehicle ID and status."
-                );
-            }
-        });
-
-        fleetDialog.exec();
-    });
-
-    // Emergency Alerts
-
-    QObject::connect(alertButton, &QPushButton::clicked, [&]() {
-
-        QDialog alertDialog(&window);
-        alertDialog.setWindowTitle("Emergency Alerts Management");
-        alertDialog.resize(1000, 550);
-
-        QVBoxLayout *layout = new QVBoxLayout(&alertDialog);
-
-        QLabel *title = new QLabel("EMERGENCY ALERTS");
-        title->setStyleSheet(
-            "color: #38BDB0; font-size: 21px; font-weight: bold;"
-        );
-
-        layout->addWidget(title);
-
-        QTableWidget *alertTable = new QTableWidget(0, 8);
-
-        alertTable->setHorizontalHeaderLabels({
-            "Alert ID", "Incident ID", "Type", "Severity",
-            "Location", "Status", "Date", "Description"
-        });
-
-        alertTable->horizontalHeader()->setSectionResizeMode(
-            QHeaderView::Stretch
-        );
-
-        alertTable->verticalHeader()->setVisible(false);
-
-        alertTable->setEditTriggers(
-            QAbstractItemView::NoEditTriggers
-        );
-
-        alertTable->setSelectionBehavior(
-            QAbstractItemView::SelectRows
-        );
-
-        alertTable->setSelectionMode(
-            QAbstractItemView::SingleSelection
-        );
-
-        layout->addWidget(alertTable);
-
-        // Refresh Alert Table
-
-        auto refreshAlerts = [&]() {
-
-            alertTable->setRowCount(
-                static_cast<int>(alerts.size())
-            );
-
-            for (int i = 0; i < static_cast<int>(alerts.size()); i++) {
-
-                const Alert &a = alerts[i];
-
-                alertTable->setItem(i, 0,
-                    new QTableWidgetItem(QString::number(a.id)));
-
-                alertTable->setItem(i, 1,
-                    new QTableWidgetItem(
-                        a.incidentId == 0 ? "Manual" :
-                        QString::number(a.incidentId)));
-
-                alertTable->setItem(i, 2,
-                    new QTableWidgetItem(a.type));
-
-                alertTable->setItem(i, 3,
-                    new QTableWidgetItem(a.severity));
-
-                alertTable->setItem(i, 4,
-                    new QTableWidgetItem(a.location));
-
-                alertTable->setItem(i, 5,
-                    new QTableWidgetItem(a.status));
-
-                alertTable->setItem(i, 6,
-                    new QTableWidgetItem(a.date));
-
-                alertTable->setItem(i, 7,
-                    new QTableWidgetItem(a.description));
-            }
-        };
-
-        QPushButton *addAlertButton = new QPushButton("Create Alert");
-
-        QPushButton *resolveButton =
-            new QPushButton("Resolve Selected Alert");
-
-        QPushButton *closeButton = new QPushButton("Close");
-
-        QHBoxLayout *buttons = new QHBoxLayout;
-
-        buttons->addWidget(addAlertButton);
-        buttons->addWidget(resolveButton);
-        buttons->addStretch();
-        buttons->addWidget(closeButton);
-
-        layout->addLayout(buttons);
-
-        refreshAlerts();
-
-        // Create Alert
-
-        QObject::connect(
-            addAlertButton, &QPushButton::clicked, [&]() {
-
-            QDialog createDialog(&alertDialog);
-
-            createDialog.setWindowTitle("Create Emergency Alert");
-            createDialog.resize(440, 390);
-
-            QVBoxLayout *createLayout =
-                new QVBoxLayout(&createDialog);
-
-            QFormLayout *form = new QFormLayout;
-
-            QComboBox *typeInput = new QComboBox;
-
-            typeInput->addItems({
-                "Flood",
-                "Fire",
-                "Earthquake",
-                "Landslide",
-                "Storm",
-                "Other"
-            });
-
-            QComboBox *severityInput = new QComboBox;
-
-            severityInput->addItems({
-                "Critical",
-                "High",
-                "Medium",
-                "Low"
-            });
-
-            QLineEdit *locationInput = new QLineEdit;
-
-            QTextEdit *descriptionInput = new QTextEdit;
-            descriptionInput->setMaximumHeight(110);
-
-            form->addRow("Disaster Type:", typeInput);
-            form->addRow("Severity:", severityInput);
-            form->addRow("Affected Location:", locationInput);
-            form->addRow("Description:", descriptionInput);
-
-            createLayout->addLayout(form);
-
-            QDialogButtonBox *saveButtons = new QDialogButtonBox(
-                QDialogButtonBox::Save |
-                QDialogButtonBox::Cancel
-            );
-
-            createLayout->addWidget(saveButtons);
-
-            QObject::connect(
-                saveButtons,
-                &QDialogButtonBox::rejected,
-                &createDialog,
-                &QDialog::reject
-            );
-
-            QObject::connect(
-                saveButtons,
-                &QDialogButtonBox::accepted,
-                [&]() {
-
-                if (locationInput->text().trimmed().isEmpty() ||
-                    descriptionInput->toPlainText().trimmed().isEmpty()) {
-
-                    QMessageBox::warning(
-                        &createDialog,
-                        "Missing Information",
-                        "Please enter the affected location and description."
-                    );
-
-                    return;
-                }
-
-                int newId = 1;
-
-                for (const auto &a : alerts) {
-                    if (a.id >= newId)
-                        newId = a.id + 1;
-                }
-
-                Alert newAlert;
-
-                newAlert.id = newId;
-                newAlert.incidentId = 0;
-
-                newAlert.type = typeInput->currentText();
-
-                newAlert.severity = severityInput->currentText();
-
-                newAlert.location =
-                    locationInput->text().trimmed();
-
-                newAlert.description =
-                    descriptionInput->toPlainText().trimmed();
-
-                newAlert.status = "Active";
-
-                newAlert.date =
-                    QDateTime::currentDateTime().toString(
-                        "dd-MM-yyyy hh:mm AP"
-                    );
-
-                alerts.push_back(newAlert);
-
+            AuthManager::instance().recordAudit("CREATE_INCIDENT", "incident:" + std::to_string(newId),
+                                                "", saved.type + "@" + saved.location, "SUCCESS");
+
+            if (item.priority == CRITICAL || item.priority == HIGH) {
+                int newAlertId = 1;
+                for (const auto& a : gAlerts) { if (a.id >= newAlertId) newAlertId = a.id + 1; }
+                gAlerts.push_back({
+                    newAlertId, newId, QString::fromStdString(item.type),
+                    QString::fromStdString(getPriorityName(item.priority)),
+                    QString::fromStdString(item.location), QString::fromStdString(item.description),
+                    "Active", QDateTime::currentDateTime().toString("dd-MM-yyyy hh:mm AP")
+                });
                 saveAlerts();
-                refreshAlerts();
-
-                QMessageBox::information(
-                    &createDialog,
-                    "Success",
-                    "Emergency alert created successfully."
-                );
-
-                createDialog.accept();
-            });
-
-            createDialog.exec();
-        });
-
-        // Resolve Alert
-
-        QObject::connect(
-            resolveButton, &QPushButton::clicked, [&]() {
-
-            int row = alertTable->currentRow();
-
-            if (row < 0 || !alertTable->item(row, 0)) {
-
-                QMessageBox::warning(
-                    &alertDialog,
-                    "No Selection",
-                    "Please select an alert first."
-                );
-
-                return;
             }
 
-            int alertId =
-                alertTable->item(row, 0)->text().toInt();
+            refreshAll();
+            aiPanel->selectIncident(newId);
+            QMessageBox::information(
+                &dlg, "Incident Registered & AI Assessed",
+                QString("Incident #%1 registered.\n\nAI Engine Assessment:\n- Recommended Severity: %2 (%3% confidence)\n- %4\n\nManual severity was preserved; review in AI Intelligence Centre.")
+                    .arg(newId)
+                    .arg(QString::fromStdString(getPriorityName(ai.recommendedSeverity)))
+                    .arg(static_cast<int>(ai.confidence * 100))
+                    .arg(QString::fromStdString(ai.whatDetected))
+            );
+            dlg.accept();
+        });
+        dlg.exec();
+    };
 
-            for (auto &a : alerts) {
+    QObject::connect(qAddInc, &QPushButton::clicked, openAddIncidentDialog);
+    QObject::connect(incAddBtn, &QPushButton::clicked, openAddIncidentDialog);
 
-                if (a.id == alertId) {
+    QObject::connect(qFcfs, &QPushButton::clicked, [&]() {
+        if (!canPerform("update_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to schedule incidents.");
+            return;
+        }
+        Incident chosen; std::string reason;
+        if (processNextFCFS(chosen, &reason)) {
+            refreshAll();
+            QMessageBox::information(&window, "FCFS Scheduling", QString::fromStdString(reason));
+        } else {
+            QMessageBox::information(&window, "FCFS Scheduling", "No pending incidents available.");
+        }
+    });
 
-                    if (a.status == "Resolved") {
+    QObject::connect(qPrio, &QPushButton::clicked, [&]() {
+        if (!canPerform("update_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to schedule incidents.");
+            return;
+        }
+        Incident chosen; std::string reason;
+        if (processNextPriority(chosen, &reason)) {
+            refreshAll();
+            QMessageBox::information(&window, "Priority Scheduling", QString::fromStdString(reason));
+        } else {
+            QMessageBox::information(&window, "Priority Scheduling", "No pending incidents available.");
+        }
+    });
 
-                        QMessageBox::information(
-                            &alertDialog,
-                            "Information",
-                            "This alert is already resolved."
-                        );
+    QObject::connect(qWorker, &QPushButton::clicked, [&]() {
+        int id = getSelectedIdFromTable(dashTable);
+        if (id <= 0) { QMessageBox::warning(&window, "No Selection", "Select an incident row first."); return; }
+        Incident inc;
+        if (!getIncidentById(id, inc)) return;
+        auto res = runIncidentWorkerDetailed(inc);
+        refreshAll();
+        if (res.success) {
+            QMessageBox::information(&window, "Worker Process Completed",
+                                     QString("PPID: %1 | Child PID: %2 | Exit: %3 | %4 ms\n%5")
+                                         .arg(res.parentPid).arg(res.childPid).arg(res.exitCode)
+                                         .arg(res.durationMs).arg(QString::fromStdString(res.workerOutput)));
+        } else {
+            QMessageBox::warning(&window, "Worker Process Error", QString::fromStdString(res.errorMessage));
+        }
+    });
 
-                        return;
-                    }
+    QObject::connect(qFifo, &QPushButton::clicked, [&]() {
+        if (!canPerform("dispatch_vehicle") && !canPerform("update_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to send FIFO dispatch requests.");
+            return;
+        }
+        int id = getSelectedIdFromTable(dashTable);
+        if (id <= 0) { QMessageBox::warning(&window, "No Selection", "Select an incident row first."); return; }
+        Incident inc;
+        if (!getIncidentById(id, inc)) return;
+        auto res = sendIncidentToFleetDetailed(inc, DISASTER_FIFO_PATH);
+        refreshAll();
+        if (res.success) {
+            QMessageBox::information(&window, "Named FIFO Sent",
+                                     QString("Sent over %1:\n%2").arg(QString::fromStdString(res.fifoPath),
+                                                                      QString::fromStdString(res.payload)));
+        } else {
+            QMessageBox::warning(&window, "Named FIFO Offline",
+                                 QString::fromStdString(res.errorMessage) + "\n\nTip: Enable 'Start FIFO Receiver' in Fleet & Dispatch.");
+        }
+    });
 
-                    a.status = "Resolved";
+    auto completeById = [&](int id) {
+        if (!canPerform("complete_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to complete incidents.");
+            return;
+        }
+        if (id <= 0) { QMessageBox::warning(&window, "No Selection", "Select an incident row first."); return; }
+        std::string err;
+        if (completeIncidentById(id, &err)) {
+            AuthManager::instance().recordAudit("COMPLETE_INCIDENT", "incident:" + std::to_string(id),
+                                                "In Progress", "Resolved", "SUCCESS");
+            refreshAll();
+            QMessageBox::information(&window, "Incident Resolved", QString("Incident #%1 resolved.").arg(id));
+        } else {
+            QMessageBox::warning(&window, "Cannot Complete", QString::fromStdString(err));
+        }
+    };
+    QObject::connect(qComplete, &QPushButton::clicked, [&]() { completeById(getSelectedIdFromTable(dashTable)); });
+    QObject::connect(incResolveBtn, &QPushButton::clicked, [&]() { completeById(getSelectedIdFromTable(incTable)); });
 
+    QObject::connect(incStartBtn, &QPushButton::clicked, [&]() {
+        if (!canPerform("update_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to start incidents.");
+            return;
+        }
+        int id = getSelectedIdFromTable(incTable);
+        if (id > 0 && updateIncidentStatusById(id, IN_PROGRESS)) refreshAll();
+    });
+
+    QObject::connect(incEnqueueBtn, &QPushButton::clicked, [&]() {
+        int id = getSelectedIdFromTable(incTable);
+        if (id <= 0) return;
+        std::string err;
+        if (!threadManager.submitIncidentForProcessing(id, &err)) {
+            QMessageBox::warning(&window, "Thread Queue Error", QString::fromStdString(err));
+        } else {
+            QTimer::singleShot(120, [&]() { refreshAll(); });
+        }
+    });
+
+    QObject::connect(incSearch, &QLineEdit::textChanged, [&](const QString&) { refreshAll(); });
+    QObject::connect(incPrioFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
+    QObject::connect(incStatusFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
+    QObject::connect(supplyBtn, &QPushButton::clicked, [&]() {
+        int id = getSelectedIdFromTable(incTable);
+        if (id <= 0) {
+            QMessageBox::information(&window, "Supplies", "Select an open incident first.");
+            return;
+        }
+        nav13->click();
+        resources->request(id);
+    });
+    refreshIncidentDetail = [&]() {
+        int id = getSelectedIdFromTable(incTable);
+        Incident inc;
+        if (id > 0 && getIncidentById(id, inc)) {
+            detailBody->setText(
+                QString("<b>Incident #%1 — %2</b> (%3) | Agency: %4<br><b>Location:</b> %5%6<br><b>Description:</b> %7")
+                    .arg(inc.id)
+                    .arg(QString::fromStdString(inc.type), QString::fromStdString(getPriorityName(inc.priority)),
+                         QString::fromStdString(inc.agencyId), QString::fromStdString(inc.location))
+                    .arg(inc.hasCoordinates ? QString(" (%1, %2)").arg(inc.latitude, 0, 'f', 4).arg(inc.longitude, 0, 'f', 4) : "")
+                    .arg(QString::fromStdString(inc.description))
+                + "<br>" + resources->summary(id).toHtmlEscaped().replace("\n", "<br>")
+            );
+        } else {
+            detailBody->setText("Select an incident to inspect its details and supply requests.");
+        }
+    };
+    QObject::connect(incTable, &QTableWidget::itemSelectionChanged, refreshIncidentDetail);
+
+    // Alerts tab actions
+    QObject::connect(alertFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
+    QObject::connect(createAlertBtn, &QPushButton::clicked, [&]() {
+        if (!canPerform("create_incident")) {
+            QMessageBox::warning(&window, "Permission Denied", "Role lacks permission to create alerts.");
+            return;
+        }
+        QDialog dlg(&window);
+        dlg.setWindowTitle("Create Emergency Alert");
+        dlg.resize(400, 300);
+        QVBoxLayout* lay = new QVBoxLayout(&dlg);
+        QFormLayout* form = new QFormLayout;
+        QComboBox* typeB = new QComboBox; typeB->addItems({"Flood", "Fire", "Earthquake", "Landslide", "Storm", "Other"});
+        QComboBox* sevB = new QComboBox; sevB->addItems({"Critical", "High", "Medium", "Low"});
+        QLineEdit* locI = new QLineEdit;
+        QTextEdit* descI = new QTextEdit; descI->setMaximumHeight(85);
+        form->addRow("Type:", typeB); form->addRow("Severity:", sevB);
+        form->addRow("Location:", locI); form->addRow("Description:", descI);
+        lay->addLayout(form);
+        QDialogButtonBox* btns = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+        lay->addWidget(btns);
+        QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        QObject::connect(btns, &QDialogButtonBox::accepted, [&]() {
+            if (locI->text().trimmed().isEmpty() || descI->toPlainText().trimmed().isEmpty()) return;
+            int nid = 1; for (const auto& a : gAlerts) { if (a.id >= nid) nid = a.id + 1; }
+            gAlerts.push_back({nid, 0, typeB->currentText(), sevB->currentText(), locI->text().trimmed(),
+                               descI->toPlainText().trimmed(), "Active",
+                               QDateTime::currentDateTime().toString("dd-MM-yyyy hh:mm AP")});
+            saveAlerts();
+            if (sevB->currentText() == "Critical" || sevB->currentText() == "High") sendPriorityAlert();
+            refreshAll();
+            dlg.accept();
+        });
+        dlg.exec();
+    });
+    auto setAlertState = [&](const QString& st) {
+        int r = alertTable->currentRow();
+        if (r < 0 || !alertTable->item(r, 0)) return;
+        int aid = alertTable->item(r, 0)->text().toInt();
+        for (auto& a : gAlerts) {
+            if (a.id == aid) { a.status = st; saveAlerts(); refreshAll(); return; }
+        }
+    };
+    QObject::connect(ackAlertBtn, &QPushButton::clicked, [&]() { setAlertState("Acknowledged"); });
+    QObject::connect(resolveAlertBtn, &QPushButton::clicked, [&]() { setAlertState("Resolved"); });
+
+    // Scheduling Lab actions
+    QObject::connect(runSimBtn, &QPushButton::clicked, [&]() {
+        std::vector<Incident> src = (dataSourceCombo->currentIndex() == 0)
+            ? getIncidentsSnapshot() : generateExperimentWorkload(12, 77);
+        if (src.empty()) return;
+        int q = quantumSpin->value();
+        ScheduleExecutionResult res =
+            (algCombo->currentIndex() == 0) ? simulateFCFSSchedule(src) :
+            (algCombo->currentIndex() == 1) ? simulatePrioritySchedule(src) :
+            (algCombo->currentIndex() == 2) ? simulateRoundRobinSchedule(src, q) :
+                                              simulateSJFSchedule(src);
+        simAvgWaitLbl->setText(QString::number(res.averageWaitingTime, 'f', 2));
+        simAvgTurnLbl->setText(QString::number(res.averageTurnaroundTime, 'f', 2));
+        simTotalDurLbl->setText(QString::number(res.totalDuration));
+        ganttChart->setScheduleResult(res);
+        schedStepsTable->setRowCount(static_cast<int>(res.steps.size()));
+        for (int i = 0; i < static_cast<int>(res.steps.size()); i++) {
+            const auto& s = res.steps[i];
+            schedStepsTable->setItem(i, 0, new QTableWidgetItem("#" + QString::number(s.incidentId)));
+            schedStepsTable->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(s.type)));
+            schedStepsTable->setItem(i, 2, new QTableWidgetItem(QString::fromStdString(getPriorityName(s.priority))));
+            schedStepsTable->setItem(i, 3, new QTableWidgetItem(QString::number(s.burstTime) + "s"));
+            schedStepsTable->setItem(i, 4, new QTableWidgetItem(QString("%1-%2").arg(s.startTime).arg(s.completionTime)));
+            schedStepsTable->setItem(i, 5, new QTableWidgetItem(QString::number(s.waitingTime)));
+            schedStepsTable->setItem(i, 6, new QTableWidgetItem(QString::fromStdString(s.reason)));
+        }
+    });
+    QObject::connect(runExpBtn, &QPushButton::clicked, [&]() {
+        auto report = runSchedulingComparisonExperiment({5, 10, 15, 25, 40, 60}, quantumSpin->value());
+        expBestLbl->setText(QString::fromStdString(report.bestAlgorithm));
+        expChart->setExperimentReport(report);
+        expSummaryLbl->setText(QString::fromStdString(report.analysisExplanation));
+    });
+
+    // OS Monitor actions
+    QObject::connect(osRunWorkerBtn, &QPushButton::clicked, [&]() {
+        auto list = getIncidentsSnapshot();
+        if (list.empty()) return;
+        runIncidentWorkerDetailed(list.back());
+        refreshAll();
+    });
+    QObject::connect(osBatchThreadBtn, &QPushButton::clicked, [&]() {
+        for (const auto& inc : getIncidentsSnapshot()) {
+            std::string err;
+            threadManager.submitIncidentForProcessing(inc.id, &err);
+        }
+        QTimer::singleShot(150, [&]() { refreshAll(); });
+    });
+    QObject::connect(osSigUsr1Btn, &QPushButton::clicked, [&]() { sendPriorityAlert(); });
+    QObject::connect(osSendFifoBtn, &QPushButton::clicked, [&]() {
+        auto list = getIncidentsSnapshot();
+        if (!list.empty()) {
+            sendIncidentToFleetDetailed(list.back(), DISASTER_FIFO_PATH);
+            refreshAll();
+        }
+    });
+    QObject::connect(logCategoryFilter, &QComboBox::currentTextChanged, [&](const QString&) { refreshAll(); });
+
+    // External Data update hook -> generate intelligence notifications (Workflow B)
+    externalService.setDataUpdatedCallback([&]() {
+        for (const auto& ev : externalService.getEvents(true)) {
+            if (ev.severity == "Critical" || ev.severity == "High") {
+                NotificationCenter::instance().pushNotification(
+                    "ext_" + ev.externalKey,
+                    ev.severity,
+                    "INTEL",
+                    ev.title,
+                    "[" + ev.source + " / " + ev.dataMode + "] " + ev.metricValue + " @ " + ev.location,
+                    "ALL",
+                    ev.linkedIncidentId
+                );
+            }
+        }
+        refreshAll();
+    });
+
+    // Async-Safe Signal Self-Pipe Notifier
+    int sigFd = getSignalReadFd();
+    if (sigFd >= 0) {
+        QSocketNotifier* sigNotifier = new QSocketNotifier(sigFd, QSocketNotifier::Read, &window);
+        QObject::connect(sigNotifier, &QSocketNotifier::activated, [&](int) {
+            int sig = 0;
+            while (readPendingSignalByte(sig)) {
+                if (sig == SIGUSR1) {
+                    consumePriorityAlertFlag();
+                    recordSignalEvent(SIGUSR1, "High/Critical priority alert signal delivered.");
+                } else if (sig == SIGINT) {
+                    recordSignalEvent(SIGINT, "Controlled shutdown requested via SIGINT.");
+                    externalService.stopAutoPolling();
+                    threadManager.stop();
+                    saveIncidents();
+                    saveVehicles();
                     saveAlerts();
-                    refreshAlerts();
-
-                    QMessageBox::information(
-                        &alertDialog,
-                        "Success",
-                        "Alert marked as resolved."
-                    );
-
+                    app.quit();
                     return;
                 }
             }
+            refreshAll();
         });
+    }
 
-        QObject::connect(
-            closeButton,
-            &QPushButton::clicked,
-            &alertDialog,
-            &QDialog::accept
-        );
-
-        alertDialog.exec();
+    QObject::connect(&app, &QApplication::aboutToQuit, [&]() {
+        externalService.stopAutoPolling();
+        threadManager.stop();
+        saveIncidents();
+        saveVehicles();
+        saveAlerts();
+        cleanupSignalManager();
     });
 
-    window.show();
+    QTimer* liveTimer = new QTimer(&window);
+    QObject::connect(liveTimer, &QTimer::timeout, [&]() {
+        if (stack->currentIndex() == 11) refreshAll();
+    });
+    liveTimer->start(1200);
 
-    return app.exec();
+    try { relief::Manager::refreshAlerts(); }
+    catch (const std::exception& e) { qWarning("%s", e.what()); }
+    refreshAll();
+    window.show();
+    int rc = app.exec();
+    AuthManager::instance().close();
+    EocDatabase::instance().close();
+    return rc;
 }

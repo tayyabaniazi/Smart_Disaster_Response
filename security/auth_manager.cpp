@@ -173,6 +173,8 @@ std::string AuthManager::roleToString(UserRole r) {
         case UserRole::FLEET_DISPATCHER: return "FLEET_DISPATCHER";
         case UserRole::AGENCY_OPERATOR: return "AGENCY_OPERATOR";
         case UserRole::ANALYST: return "ANALYST";
+        case UserRole::RESOURCE_MANAGER: return "RESOURCE_MANAGER";
+        case UserRole::SHELTER_MANAGER: return "SHELTER_MANAGER";
         case UserRole::VIEWER: return "VIEWER";
         default: return "VIEWER";
     }
@@ -184,6 +186,8 @@ UserRole AuthManager::stringToRole(const std::string& s) {
     if (s == "INCIDENT_MANAGER") return UserRole::INCIDENT_MANAGER;
     if (s == "FLEET_DISPATCHER") return UserRole::FLEET_DISPATCHER;
     if (s == "AGENCY_OPERATOR") return UserRole::AGENCY_OPERATOR;
+    if (s == "RESOURCE_MANAGER") return UserRole::RESOURCE_MANAGER;
+    if (s == "SHELTER_MANAGER") return UserRole::SHELTER_MANAGER;
     if (s == "ANALYST") return UserRole::ANALYST;
     return UserRole::VIEWER;
 }
@@ -520,6 +524,16 @@ bool AuthManager::hasPermission(const std::string& permissionKey) const {
     UserRole r = activeUser_.role;
     if (r == UserRole::SUPER_ADMIN) return true;
 
+    if (permissionKey == "manage_stock") return r == UserRole::RESOURCE_MANAGER;
+    if (permissionKey == "manage_shelters") return r == UserRole::SHELTER_MANAGER;
+    if (permissionKey == "approve_supplies") return r == UserRole::EMERGENCY_COMMANDER;
+    if (permissionKey == "receive_supplies")
+        return r == UserRole::SHELTER_MANAGER || r == UserRole::AGENCY_OPERATOR ||
+               r == UserRole::EMERGENCY_COMMANDER;
+    if (permissionKey == "request_supplies")
+        return r == UserRole::RESOURCE_MANAGER || r == UserRole::SHELTER_MANAGER ||
+               r == UserRole::INCIDENT_MANAGER || r == UserRole::AGENCY_OPERATOR ||
+               r == UserRole::EMERGENCY_COMMANDER;
     if (permissionKey == "manage_users" || permissionKey == "manage_agencies" || permissionKey == "configure_settings") {
         return false;
     }
@@ -591,6 +605,7 @@ void AuthManager::recordAudit(const std::string& action,
 
 std::vector<AuditLogEntry> AuthManager::getAuditLogs(int limit) const {
     std::vector<AuditLogEntry> list;
+    const bool viewRelief = hasPermission("view_audit_logs");
     QSqlQuery q(database());
     q.prepare("SELECT id, user_id, username, role_name, agency_id, action, affected_record, "
               "previous_value, new_value, timestamp, result FROM audit_logs ORDER BY id DESC LIMIT ?");
@@ -604,6 +619,7 @@ std::vector<AuditLogEntry> AuthManager::getAuditLogs(int limit) const {
         e.roleName = q.value(3).toString().toStdString();
         e.agencyId = q.value(4).toString().toStdString();
         e.action = q.value(5).toString().toStdString();
+        if (!viewRelief && e.action.rfind("RELIEF_", 0) == 0) continue;
         e.affectedRecord = q.value(6).toString().toStdString();
         e.previousValue = q.value(7).toString().toStdString();
         e.newValue = q.value(8).toString().toStdString();

@@ -13,7 +13,9 @@ enum class UserRole {
     FLEET_DISPATCHER = 3,
     AGENCY_OPERATOR = 4,
     ANALYST = 5,
-    VIEWER = 6
+    VIEWER = 6,
+    RESOURCE_MANAGER = 7,
+    SHELTER_MANAGER = 8
 };
 
 struct UserAccount {

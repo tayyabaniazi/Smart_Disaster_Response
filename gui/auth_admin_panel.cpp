@@ -93,7 +93,7 @@ AuthAdminPanel::AuthAdminPanel(std::function<void()> onSessionChanged, QWidget* 
         QLineEdit* pIn = new QLineEdit; pIn->setEchoMode(QLineEdit::Password);
         QLineEdit* cpIn = new QLineEdit; cpIn->setEchoMode(QLineEdit::Password);
         QComboBox* roleBox = new QComboBox;
-        roleBox->addItems({"SUPER_ADMIN", "EMERGENCY_COMMANDER", "INCIDENT_MANAGER", "FLEET_DISPATCHER", "AGENCY_OPERATOR", "ANALYST", "VIEWER"});
+        roleBox->addItems({"SUPER_ADMIN", "EMERGENCY_COMMANDER", "INCIDENT_MANAGER", "FLEET_DISPATCHER", "AGENCY_OPERATOR", "ANALYST", "VIEWER", "RESOURCE_MANAGER", "SHELTER_MANAGER"});
         QComboBox* agBox = new QComboBox;
         for (const auto& a : AgencyCoordinator::instance().listAgencies()) {
             agBox->addItem(QString::fromStdString(a.agencyId));

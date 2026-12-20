@@ -28,6 +28,7 @@ private:
     ExternalBriefsFn externalBriefsFn_;
 
     QComboBox* contextIncidentCombo_ = nullptr;
+    int sessionUser_ = 0;
     QTextEdit* chatLog_ = nullptr;
     QLineEdit* promptInput_ = nullptr;
     QLabel* preparedActionLabel_ = nullptr;

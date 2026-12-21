@@ -23,8 +23,37 @@ std::string lowStr(std::string s) {
     return s;
 }
 
+int copilotEditDist(const std::string& a, const std::string& b) {
+    const size_t m = a.size(), n = b.size();
+    std::vector<int> prev(n + 1), cur(n + 1);
+    for (size_t j = 0; j <= n; j++) prev[j] = static_cast<int>(j);
+    for (size_t i = 1; i <= m; i++) {
+        cur[0] = static_cast<int>(i);
+        for (size_t j = 1; j <= n; j++) {
+            int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        prev.swap(cur);
+    }
+    return prev[n];
+}
+
 bool hasWord(const std::string& text, const std::string& phrase) {
-    return text.find(phrase) != std::string::npos;
+    if (text.find(phrase) != std::string::npos) return true;
+    if (phrase.find(' ') != std::string::npos || phrase.size() < 4) return false;
+    int maxEdits = (phrase.size() >= 7) ? 2 : 1;
+    std::string cur;
+    for (unsigned char c : text) {
+        if (std::isalnum(c)) cur.push_back(static_cast<char>(std::tolower(c)));
+        else if (!cur.empty()) {
+            if (std::abs(static_cast<int>(cur.size()) - static_cast<int>(phrase.size())) <= maxEdits &&
+                copilotEditDist(cur, phrase) <= maxEdits) return true;
+            cur.clear();
+        }
+    }
+    return !cur.empty() &&
+           std::abs(static_cast<int>(cur.size()) - static_cast<int>(phrase.size())) <= maxEdits &&
+           copilotEditDist(cur, phrase) <= maxEdits;
 }
 }  // namespace
 
@@ -136,7 +165,7 @@ CopilotResponse EmergencyCopilot::ask(const std::string& prompt,
         if (!found) {
             out << "Context Incident #" << contextIncidentId << " is either missing or outside your agency's permitted scope.\n";
         }
-    } else if (hasWord(qLow, "critical")) {
+    } else if (hasWord(qLow, "critical") || hasWord(qLow, "urgent") || hasWord(qLow, "severe")) {
         int count = 0;
         out << "Critical Incidents (permitted scope):\n";
         for (const auto& inc : permittedIncidents) {
@@ -207,7 +236,9 @@ CopilotResponse EmergencyCopilot::ask(const std::string& prompt,
                     << " @ " << a.location << " | Source: " << a.source << " @ " << a.fetchedAt << "\n";
             }
         }
-    } else if (hasWord(qLow, "handover") || hasWord(qLow, "shift") || hasWord(qLow, "summary") || hasWord(qLow, "situation")) {
+    } else if (hasWord(qLow, "handover") || hasWord(qLow, "shift") || hasWord(qLow, "summary") ||
+               hasWord(qLow, "situation") || hasWord(qLow, "status") || hasWord(qLow, "overview") ||
+               hasWord(qLow, "report")) {
         int active = 0, crit = 0, pending = 0, resolved = 0;
         for (const auto& inc : permittedIncidents) {
             if (inc.status == RESOLVED) resolved++;

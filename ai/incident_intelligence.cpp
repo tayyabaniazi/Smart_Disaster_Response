@@ -81,9 +81,35 @@ double haversineKm(double lat1, double lon1, double lat2, double lon2) {
     return 2.0 * R * std::atan2(std::sqrt(a), std::sqrt(1.0 - a));
 }
 
+int editDistance(const std::string& a, const std::string& b) {
+    const size_t m = a.size(), n = b.size();
+    std::vector<int> prev(n + 1), cur(n + 1);
+    for (size_t j = 0; j <= n; j++) prev[j] = static_cast<int>(j);
+    for (size_t i = 1; i <= m; i++) {
+        cur[0] = static_cast<int>(i);
+        for (size_t j = 1; j <= n; j++) {
+            int cost = (a[i - 1] == b[j - 1]) ? 0 : 1;
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost});
+        }
+        prev.swap(cur);
+    }
+    return prev[n];
+}
+
 bool containsAny(const std::string& haystack, const std::vector<std::string>& needles) {
     for (const auto& n : needles) {
         if (haystack.find(n) != std::string::npos) return true;
+    }
+    // Fuzzy token fallback for spelling mistakes (e.g., "flod", "frie", "earthquke", "traped")
+    std::set<std::string> words = tokenizeWords(haystack);
+    for (const auto& n : needles) {
+        if (n.find(' ') != std::string::npos || n.size() < 4) continue;
+        int maxEdits = (n.size() >= 7) ? 2 : 1;
+        for (const auto& w : words) {
+            if (std::abs(static_cast<int>(w.size()) - static_cast<int>(n.size())) <= maxEdits) {
+                if (editDistance(w, n) <= maxEdits) return true;
+            }
+        }
     }
     return false;
 }

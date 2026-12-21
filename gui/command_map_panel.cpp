@@ -555,7 +555,7 @@ CommandMapPanel::CommandMapPanel(ExternalDataService* extService, QWidget* paren
 
     inspector_ = new QTextEdit;
     inspector_->setReadOnly(true);
-    inspector_->setStyleSheet("background-color: #141F35; border: 1px solid #263754; border-radius: 8px; padding: 10px;");
+    inspector_->setStyleSheet("background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px; color: #1E293B;");
     inspector_->setPlainText("Select any marker on the Live Emergency Command Map to inspect details.");
     split->addWidget(inspector_);
     split->setStretchFactor(0, 3);

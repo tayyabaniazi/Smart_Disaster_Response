@@ -24,11 +24,11 @@
 namespace {
 QFrame* makeCard(const QString& title, const QString& color, QLabel*& valLabel) {
     QFrame* card = new QFrame;
-    card->setStyleSheet("QFrame { background-color: #18243C; border: 1px solid #263754; border-radius: 10px; }");
+    card->setStyleSheet("QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; }");
     QVBoxLayout* lay = new QVBoxLayout(card);
     lay->setContentsMargins(14, 10, 14, 10);
     QLabel* t = new QLabel(title);
-    t->setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: bold; border: none;");
+    t->setStyleSheet("color: #64748B; font-size: 10px; font-weight: bold; border: none;");
     valLabel = new QLabel("0");
     valLabel->setStyleSheet("color: " + color + "; font-size: 22px; font-weight: bold; border: none;");
     lay->addWidget(t);

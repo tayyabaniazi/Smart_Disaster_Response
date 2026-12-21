@@ -50,7 +50,7 @@ CopilotPanel::CopilotPanel(std::function<void()> onDataChanged,
 
     chatLog_ = new QTextEdit;
     chatLog_->setReadOnly(true);
-    chatLog_->setStyleSheet("background-color: #141F35; border: 1px solid #263754; border-radius: 8px; padding: 10px;");
+    chatLog_->setStyleSheet("background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; padding: 12px; color: #1E293B;");
     chatLog_->setPlainText(
         "AI Emergency Copilot ready. All answers are grounded in real system records and scoped to your role/agency permissions.\n"
         "High-impact actions (dispatch, severity override, evacuation) are NEVER executed automatically without explicit confirmation."
@@ -59,10 +59,10 @@ CopilotPanel::CopilotPanel(std::function<void()> onDataChanged,
 
     // Prepared Safe Action Bar
     QFrame* actionBar = new QFrame;
-    actionBar->setStyleSheet("QFrame { background-color: #18243C; border: 1px solid #263754; border-radius: 8px; }");
+    actionBar->setStyleSheet("QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 8px; }");
     QHBoxLayout* actLay = new QHBoxLayout(actionBar);
     preparedActionLabel_ = new QLabel("No pending prepared action.");
-    preparedActionLabel_->setStyleSheet("color: #CBD5E1; border: none;");
+    preparedActionLabel_->setStyleSheet("color: #334155; border: none;");
     executeActionBtn_ = copBtn("Confirm & Execute Prepared Action", "#059669");
     executeActionBtn_->setEnabled(false);
     actLay->addWidget(preparedActionLabel_, 1);

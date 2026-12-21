@@ -1,4 +1,5 @@
 #include "dispatch_manager.h"
+#include "../common/communication/fifo_io.h"
 
 #include <algorithm>
 #include <cctype>
@@ -265,8 +266,70 @@ bool FleetDispatchManager::dispatchIncidentRequest(int incidentId,
         cb = callback_;
     }
 
+    // Module 3 integration: the assigned team needs relief supplies.
+    if (assigned) {
+        ResourceForwardRecord fwd = forwardToResources(outRecord, false);
+        outRecord.notes += fwd.delivered ? " | supplies requested from Resource Manager"
+                                         : " | Resource Manager not reached: " + fwd.error;
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = dispatchHistory_.rbegin(); it != dispatchHistory_.rend(); ++it)
+            if (it->requestId == outRecord.requestId) {
+                it->notes = outRecord.notes;
+                break;
+            }
+    }
+
     if (cb) cb(outRecord);
     return assigned;
+}
+
+void FleetDispatchManager::setResourceForwarding(bool enabled, const std::string& fifoPath) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    forwardResources_ = enabled;
+    resourceFifoPath_ = fifoPath;
+}
+
+std::vector<ResourceForwardRecord> FleetDispatchManager::getResourceForwardHistory() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return resourceForwardHistory_;
+}
+
+// Writes one line to the Fleet -> Resource FIFO. Called without mutex_ held,
+// so a slow FIFO never blocks dispatching.
+ResourceForwardRecord FleetDispatchManager::forwardToResources(const IncomingDispatchRequest& req, bool completed) {
+    ResourceForwardRecord rec;
+    rec.timestamp = currentTimeStr();
+    rec.incidentId = req.incidentId;
+    rec.teamId = req.assignedVehicleId;
+    rec.completed = completed;
+
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!forwardResources_) {
+            rec.error = "forwarding disabled";
+            return rec;
+        }
+        path = resourceFifoPath_;
+    }
+
+    DispatchNeedsMessage msg;
+    msg.incidentId = req.incidentId;
+    msg.teamId = req.assignedVehicleId;
+    msg.completed = completed;
+    if (!completed) {
+        msg.severity = req.severity;
+        msg.location = req.location;
+        msg.needs = estimateResourceNeeds(req.incidentType, req.severity);
+        msg.maximum = worstCaseClaim(msg.needs);
+    }
+    rec.payload = serializeDispatchNeeds(msg);
+    rec.delivered = writeFifoLine(path, rec.payload, rec.error, false);
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    resourceForwardHistory_.push_back(rec);
+    if (resourceForwardHistory_.size() > 300) resourceForwardHistory_.erase(resourceForwardHistory_.begin());
+    return rec;
 }
 
 bool FleetDispatchManager::processRawFifoMessage(const std::string& rawMessage,
@@ -316,8 +379,16 @@ int FleetDispatchManager::retryWaitingRequests() {
 }
 
 bool FleetDispatchManager::releaseVehicleAndRetry(int vehicleId) {
+    Vehicle before;
+    bool known = getVehicleById(vehicleId, before);
     if (!releaseVehicleRecord(vehicleId)) {
         return false;
+    }
+    if (known && before.incidentId > 0) {  // the team finished: return its supplies
+        IncomingDispatchRequest done;
+        done.incidentId = before.incidentId;
+        done.assignedVehicleId = vehicleId;
+        forwardToResources(done, true);
     }
     retryWaitingRequests();
     return true;

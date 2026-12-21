@@ -1,5 +1,8 @@
 CXX := g++
 CXXFLAGS := -std=c++17 -Wall -Wextra -pthread -I.
+# -MMD -MP: record which headers each object includes, so editing a header
+# rebuilds every object that uses it (prevents stale class layouts).
+DEPFLAGS := -MMD -MP
 QT_CFLAGS := $(shell pkg-config --cflags Qt6Widgets Qt6Gui Qt6Core Qt6Network Qt6Sql)
 QT_LIBS := $(shell pkg-config --libs Qt6Widgets Qt6Gui Qt6Core Qt6Network Qt6Sql)
 
@@ -17,7 +20,8 @@ INCIDENT_SRCS := \
 	incident/process_manager.cpp \
 	incident/fifo_manager.cpp \
 	incident/signal_manager.cpp \
-	incident/thread_manager.cpp
+	incident/thread_manager.cpp \
+	incident/resource_status_receiver.cpp
 
 AI_SRCS := ai/incident_intelligence.cpp
 INTEL_SRCS := integrations/external_data_service.cpp
@@ -38,6 +42,7 @@ PLATFORM_SRCS := \
 
 GUI_SRCS := \
 	gui/resource_panel.cpp \
+	gui/resource_runtime_panel.cpp \
 	gui/chart_widgets.cpp \
 	gui/fleet_panel.cpp \
 	gui/ai_intelligence_panel.cpp \
@@ -49,6 +54,16 @@ GUI_SRCS := \
 	gui/auth_admin_panel.cpp \
 	gui/main.cpp
 
+# Module 3 OS runtime (plain C++17 + pthreads, no Qt)
+RESOURCE_OS_SRCS := \
+	resources/banker.cpp \
+	resources/worker_runner.cpp \
+	resources/resource_signals.cpp \
+	resources/resource_runtime.cpp \
+	resources/manager_link.cpp \
+	resources/experiment.cpp
+RESOURCE_OS_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(RESOURCE_OS_SRCS))
+
 COMMON_QT_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(COMMON_QT_SRCS))
 INCIDENT_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.o,$(INCIDENT_SRCS))
 AI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(AI_SRCS))
@@ -59,18 +74,30 @@ GUI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(GUI_SRCS))
 
 .PHONY: all clean test run
 
-all: disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app
+all: disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app allocation_worker resource_manager
 
 $(BUILD_DIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/%.qt.o: %.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) -fPIC -c $< -o $@
+	$(CXX) $(CXXFLAGS) $(DEPFLAGS) $(QT_CFLAGS) -fPIC -c $< -o $@
 
-disaster_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(GUI_OBJS)
+disaster_gui: $(BUILD_DIR)/resources/manager_link.o $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(GUI_OBJS)
 	$(CXX) $(CXXFLAGS) $^ $(QT_LIBS) -o $@
+
+allocation_worker: $(BUILD_DIR)/resources/banker.o resources/allocation_worker.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+resource_manager: $(RESOURCE_OS_OBJS) resources/resource_daemon.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+tests/test_resource_runtime: $(RESOURCE_OS_OBJS) tests/test_resource_runtime.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+tests/test_module_links: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) $(FLEET_OBJS) $(RESOURCE_OS_OBJS) tests/test_module_links.cpp
+	$(CXX) $(CXXFLAGS) $^ -o $@
 
 incident_worker: incident/incident_worker.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@
@@ -111,10 +138,10 @@ tests/test_banker: $(BUILD_DIR)/resources/banker.qt.o tests/test_banker.cpp
 tests/test_resources: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/command_map_panel.qt.o tests/test_resources.cpp
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
 
-tests/test_resource_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/resource_panel.qt.o tests/test_resource_gui.cpp
+tests/test_resource_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/resource_panel.qt.o $(BUILD_DIR)/gui/resource_runtime_panel.qt.o $(BUILD_DIR)/resources/manager_link.o tests/test_resource_gui.cpp
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
 
-test: tests/test_resource_gui tests/test_banker tests/test_resources incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
+test: allocation_worker resource_manager tests/test_resource_runtime tests/test_module_links tests/test_resource_gui tests/test_banker tests/test_resources incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
 	./tests/test_incident
 	./tests/test_fleet
 	./tests/test_integration
@@ -122,6 +149,8 @@ test: tests/test_resource_gui tests/test_banker tests/test_resources incident_wo
 	./tests/test_natasha_platform
 	./tests/test_eoc_workflows
 	./tests/test_banker
+	./tests/test_resource_runtime
+	./tests/test_module_links
 	./tests/test_resources
 	QT_QPA_PLATFORM=offscreen timeout 45 ./tests/test_resource_gui
 
@@ -129,6 +158,8 @@ run: all
 	./disaster_gui
 
 clean:
-	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
+	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app allocation_worker resource_manager \
 	       tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows \
-	       tests/test_banker tests/test_resources tests/test_resource_gui tests/tmp_*.txt tests/tmp_*.db*
+	       tests/test_banker tests/test_resources tests/test_resource_gui tests/test_resource_runtime tests/test_module_links tests/tmp_*.txt tests/tmp_*.db*
+
+-include $(shell find $(BUILD_DIR) -name '*.d' 2>/dev/null)

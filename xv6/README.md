@@ -2,11 +2,19 @@
 
 ## Current Environment Status
 
-The `xv6/` directory in this repository is currently empty (no `xv6-riscv` or `xv6-public` kernel source tree is present), and the cross-compilation/emulation toolchain (`riscv64-unknown-elf-gcc`, `qemu-system-riscv64`) is not installed on this host.
+The kernel source is not stored in this repository. Each syscall is kept as a
+patch against [xv6-riscv](https://github.com/mit-pdos/xv6-riscv) commit `fa2ddcb`.
+Clone that tree outside this repository and apply the patch there.
 
-Per project engineering rules, kernel system calls are **not** fabricated without inspecting the actual xv6 source tree and verifying compilation and QEMU execution.
+Toolchain on Ubuntu (newer releases ship RISC-V QEMU in its own package):
 
-## Planned System Calls (Pending xv6 Source Tree & Toolchain)
+```
+sudo apt install git make gcc-riscv64-linux-gnu binutils-riscv64-linux-gnu qemu-system-riscv
+```
+
+On older Ubuntu releases, use `qemu-system-misc` instead of `qemu-system-riscv`.
+
+## System Calls (1 and 2 planned, 3 implemented)
 
 1. **`setincidentprio(int pid, int priority)` — Tayyaba Niazi (Incident Manager)**
    - Registers system call number in `kernel/syscall.h` and dispatch entry in `kernel/syscall.c`.
@@ -19,32 +27,63 @@ Per project engineering rules, kernel system calls are **not** fabricated withou
    - Copies kernel process/scheduling dispatch telemetry safely to user space via `copyout()`.
    - Verified via dedicated user-space test program in `user/`.
 
-3. **Zille's proposed `setreslimit(int pid, int resource_limit)`**
+3. **`setreslimit(int pid, int limit)`: Zille Hasnain (Resource & Shelter Manager)**. Implemented and tested.
 
-   Status is design and user test only. This snapshot contains no kernel, syscall table,
-   user library or target revision. Nothing here changes the host's limits or the Qt app.
+   **What it does.** It caps how many files, pipes and devices process `pid` may have
+   open. It is the kernel version of Module 3's job: a process cannot hold more than
+   its allocation.
 
-   Proposed contract for team review
+   **Rules**
 
-   - Only the calling live process may change its own limit. Return 0 for success and
-     -1 for another PID, PID <= 0, a nonexistent process, an out-of-range limit or
-     a limit below current use. Failures leave the old value intact.
-   - Count user file descriptors, including standard streams. Allow 1 through NOFILE
-     inclusive. This is independent of inventory units. Start at NOFILE, inherit on
-     fork, preserve on exec, reset on process reuse. Closing a descriptor frees a slot.
-   - Confirm the target revision and NOFILE definition first. Inspect its process
-     allocator, syscall argument convention and lock rules. Store a per-process integer,
-     initialize it on allocation and copy it on fork. Validate the caller and count live
-     descriptors under the revision's synchronization rules. Check the count in the
-     common descriptor allocation path for open, dup and pipe. Preserve cleanup if the
-     second pipe descriptor fails. A high descriptor number alone must not block allocation.
-   - Reserve an unused number in that tree, wire the kernel entry and dispatch table,
-     declare the user function and generate or assemble its stub. For a RISC-V tree
-     inspect kernel/{proc.h,proc.c,sysproc.c,sysfile.c,syscall.h,syscall.c} and
-     user/{user.h,usys.pl}. Older x86 trees usually keep these files in the root
-     and use usys.S. Check the signatures before patching.
-   - After implementing, copy setreslimit_test.c to that tree's user programs, choose
-     its header convention (define XV6_X86 for the older tree), add the executable to
-     UPROGS, rebuild, boot QEMU and run setreslimit_test from a fresh shell with
-     descriptors 0–2 open. Also verify fork inheritance, exec, process reuse and
-     failed pipe cleanup on that revision. No kernel build or QEMU test has run.
+   - `limit` must be 1 to `NOFILE` (16).
+   - Only the process itself or its parent may change it. A parent can cap the
+     worker it starts.
+   - The limit cannot be set below the number of files the process already has open.
+   - On any failure the call returns -1 and the old limit stays.
+   - A new process starts at `NOFILE`. A child inherits its parent's limit on
+     `fork`, and the limit is kept across `exec`.
+   - At the limit, `open`, `dup` and `pipe` fail with -1. A `pipe` that gets only
+     one descriptor gives it back, so none leaks. Closing a file frees a slot.
+
+   **Kernel changes in `setreslimit.patch`**
+
+   | File | Change |
+   | --- | --- |
+   | `kernel/proc.h` | `int reslimit` in `struct proc` |
+   | `kernel/proc.c` | `allocproc` sets it to `NOFILE`, `kfork` copies it, new `ksetreslimit(pid, limit)` |
+   | `kernel/sysproc.c` | `sys_setreslimit` reads both arguments and calls `ksetreslimit` |
+   | `kernel/sysfile.c` | `fdalloc` counts open files and refuses one past the limit |
+   | `kernel/syscall.h`, `kernel/syscall.c`, `kernel/defs.h` | syscall number 23 and its table entry |
+   | `user/user.h`, `user/usys.pl` | user-space declaration and stub |
+   | `user/rltest.c`, `user/rlspec.c`, `Makefile` | the two test programs, added to `UPROGS` |
+
+   **Locking.** `ksetreslimit` holds `wait_lock`, which protects `p->parent`, and
+   then the target's `p->lock`. This is the same order the rest of xv6 uses. Under
+   `p->lock` it counts the target's open files and changes the limit. `fdalloc`
+   holds the process's own `p->lock` while it counts, checks the limit and installs
+   the new descriptor. So a parent changing the limit always sees a true count.
+
+   **Build and test**
+
+   ```
+   git clone https://github.com/mit-pdos/xv6-riscv ~/xv6-riscv
+   cd ~/xv6-riscv
+   git checkout fa2ddcb
+   git apply /path/to/Smart_Disaster_Response/xv6/setreslimit.patch
+   make qemu
+   ```
+
+   At the `$` prompt run `rltest`, `rlspec` and `usertests -q`. To leave QEMU,
+   press Ctrl+A, then X.
+
+   - `rltest` has 12 checks: bad limits, an unknown PID and a non-child PID are
+     rejected; a limit below the files already open is rejected; the default
+     allows 13 more files; a limit of 5 allows 2; a child inherits the limit; a
+     refused pipe leaks no descriptor; a parent limits its child; at the limit,
+     open files still work and closing one frees a slot.
+   - `rlspec` is [setreslimit_test.c](setreslimit_test.c), renamed because xv6 file
+     names are at most 14 characters.
+
+   Result on 2026-12-22, in QEMU 10.2.1 with riscv64-linux-gnu-gcc:
+   `rltest: 0 failed` (5 runs in a row), `PASS setreslimit` and `usertests -q`:
+   `ALL TESTS PASSED`.

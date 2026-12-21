@@ -4,6 +4,7 @@
 #include "fleet.h"
 #include "round_robin.h"
 #include "sjf.h"
+#include "../common/communication/fifo_protocol.h"
 
 #include <functional>
 #include <mutex>
@@ -33,6 +34,17 @@ struct IncomingDispatchRequest {
     std::string policyUsed;
     std::string timestamp;
     std::string notes;
+};
+
+// One message forwarded to the Resource Manager (Fleet -> Resource FIFO).
+struct ResourceForwardRecord {
+    std::string timestamp;
+    int incidentId = 0;
+    int teamId = 0;
+    bool completed = false;  // false: needs for a new assignment; true: team released
+    bool delivered = false;
+    std::string payload;
+    std::string error;
 };
 
 struct FleetDispatchStatistics {
@@ -81,6 +93,13 @@ public:
 
     void setDispatchCallback(DispatchCallback cb);
 
+    // After each assignment, send the incident, team and estimated supplies to
+    // the Resource Manager; when a team is released, tell it the incident is
+    // complete. On by default. The FIFO is never created here: if it is missing
+    // the Resource Manager is not running and the message is only logged.
+    void setResourceForwarding(bool enabled, const std::string& fifoPath = RESOURCE_DISPATCH_FIFO_PATH);
+    std::vector<ResourceForwardRecord> getResourceForwardHistory() const;
+
     std::vector<IncomingDispatchRequest> getPendingQueue() const;
     std::vector<IncomingDispatchRequest> getDispatchHistory() const;
     FleetDispatchStatistics getStatistics() const;
@@ -90,6 +109,8 @@ public:
 private:
     static void* receiverThreadEntry(void* arg);
     void runReceiverLoop();
+
+    ResourceForwardRecord forwardToResources(const IncomingDispatchRequest& req, bool completed);
 
     int selectBestAvailableVehicle(const std::string& requirement, const std::string& location) const;
 
@@ -108,6 +129,10 @@ private:
     std::string fifoPath_ = DISASTER_FIFO_PATH;
     pthread_t receiverThread_ {};
     DispatchCallback callback_;
+
+    bool forwardResources_ = true;
+    std::string resourceFifoPath_ = RESOURCE_DISPATCH_FIFO_PATH;
+    std::vector<ResourceForwardRecord> resourceForwardHistory_;
 };
 
 #endif

@@ -1,5 +1,6 @@
 #include "fleet/dispatch_manager.h"
 #include "gui/resource_panel.h"
+#include "gui/resource_runtime_panel.h"
 #include "security/auth_manager.h"
 #include <QtWidgets>
 #include <cassert>
@@ -40,7 +41,9 @@ int main(int argc, char **argv) {
             ->click();
     };
     auto tabs = panel.findChild<QTabWidget *>();
-    assert(tabs->count() == 7);
+    assert(tabs->count() == 9);
+    assert(tabs->tabText(7) == "Runtime (OS)" && tabs->tabText(8) == "Experiment");
+    assert(panel.runtime() && !panel.runtime()->managerRunning());  // started by main(), not here
     QTimer::singleShot(0, [&] {
         QTimer::singleShot(0, [] {
             auto warning = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());

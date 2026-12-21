@@ -1,0 +1,360 @@
+diff --git a/Makefile b/Makefile
+index a26f3db..3ed17a6 100644
+--- a/Makefile
++++ b/Makefile
+@@ -131,6 +131,8 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
+ .PRECIOUS: %.o
+ 
+ UPROGS=\
++	$U/_rltest\
++	$U/_rlspec\
+ 	$U/_cat\
+ 	$U/_echo\
+ 	$U/_forktest\
+diff --git a/kernel/defs.h b/kernel/defs.h
+index 0ae6896..4615975 100644
+--- a/kernel/defs.h
++++ b/kernel/defs.h
+@@ -87,6 +87,7 @@ void            proc_mapstacks(pagetable_t);
+ pagetable_t     proc_pagetable(struct proc *);
+ void            proc_freepagetable(pagetable_t, uint64);
+ int             kkill(int);
++int             ksetreslimit(int, int);
+ int             killed(struct proc*);
+ void            setkilled(struct proc*);
+ struct cpu*     mycpu(void);
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..0377e2a 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -123,6 +123,7 @@ allocproc(void)
+ 
+ found:
+   p->pid = allocpid();
++  p->reslimit = NOFILE;
+   p->state = USED;
+ 
+   // Allocate a trapframe page.
+@@ -274,6 +275,7 @@ kfork(void)
+     return -1;
+   }
+   np->sz = p->sz;
++  np->reslimit = p->reslimit;
+ 
+   // copy saved user registers.
+   *(np->trapframe) = *(p->trapframe);
+@@ -701,3 +703,36 @@ procdump(void)
+     printk("\n");
+   }
+ }
++
++// setreslimit(pid, limit): cap how many files process pid may have open.
++// Rules: 1 <= limit <= NOFILE; only the process itself or its parent may
++// change it; the limit may not be set below the files it already has open.
++// Returns 0 on success, -1 otherwise (the old limit is kept).
++int
++ksetreslimit(int pid, int limit)
++{
++  struct proc *p, *me = myproc();
++  int fd, used, ok;
++
++  if (limit < 1 || limit > NOFILE)
++    return -1;
++  acquire(&wait_lock);              // protects p->parent
++  for (p = proc; p < &proc[NPROC]; p++) {
++    acquire(&p->lock);
++    if (p->state != UNUSED && p->pid == pid) {
++      used = 0;
++      for (fd = 0; fd < NOFILE; fd++)
++        if (p->ofile[fd])
++          used++;
++      ok = (p == me || p->parent == me) && limit >= used;
++      if (ok)
++        p->reslimit = limit;
++      release(&p->lock);
++      release(&wait_lock);
++      return ok ? 0 : -1;
++    }
++    release(&p->lock);
++  }
++  release(&wait_lock);
++  return -1;
++}
+diff --git a/kernel/proc.h b/kernel/proc.h
+index 5603697..14c6864 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -88,6 +88,7 @@ struct proc {
+   int killed;           // If non-zero, have been killed
+   int xstate;           // Exit status to be returned to parent's wait
+   int pid;              // Process ID
++  int reslimit;         // Max open files (setreslimit)
+ 
+   // wait_lock must be held when using this:
+   struct proc *parent; // Parent process
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index 1800f20..da5f7ba 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -103,6 +103,7 @@ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
+ extern uint64 sys_sync(void);
++extern uint64 sys_setreslimit(void);
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -130,6 +131,7 @@ static uint64 (*syscalls[])(void) = {
+   [SYS_mkdir]   = sys_mkdir,
+   [SYS_close]   = sys_close,
+   [SYS_sync]    = sys_sync,
++  [SYS_setreslimit] = sys_setreslimit,
+   // clang-format on
+ };
+ 
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index 5a4a39f..fdb2444 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -21,3 +21,4 @@
+ #define SYS_mkdir  20
+ #define SYS_close  21
+ #define SYS_sync   22
++#define SYS_setreslimit 23
+diff --git a/kernel/sysfile.c b/kernel/sysfile.c
+index 7781287..04f0e37 100644
+--- a/kernel/sysfile.c
++++ b/kernel/sysfile.c
+@@ -39,15 +39,28 @@ argfd(int n, int *pfd, struct file **pf)
+ static int
+ fdalloc(struct file *f)
+ {
+-  int fd;
++  int fd, used = 0;
+   struct proc *p = myproc();
+ 
++  // setreslimit: refuse a new descriptor once the process already has
++  // reslimit files open. p->lock makes the count, the check and the
++  // install one step, so a parent changing the limit sees a true count.
++  acquire(&p->lock);
++  for (fd = 0; fd < NOFILE; fd++)
++    if (p->ofile[fd])
++      used++;
++  if (used >= p->reslimit) {
++    release(&p->lock);
++    return -1;
++  }
+   for (fd = 0; fd < NOFILE; fd++) {
+     if (p->ofile[fd] == 0) {
+       p->ofile[fd] = f;
++      release(&p->lock);
+       return fd;
+     }
+   }
++  release(&p->lock);
+   return -1;
+ }
+ 
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index cd25557..b65ef84 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -110,3 +110,13 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++uint64
++sys_setreslimit(void)
++{
++  int pid, limit;
++
++  argint(0, &pid);
++  argint(1, &limit);
++  return ksetreslimit(pid, limit);
++}
+diff --git a/user/rlspec.c b/user/rlspec.c
+new file mode 100644
+index 0000000..a64c7c6
+--- /dev/null
++++ b/user/rlspec.c
+@@ -0,0 +1,43 @@
++// Proposed xv6 user test. Requires the syscall and its user.h declaration.
++// Run from a fresh shell with just stdin, stdout and stderr.
++#ifdef XV6_X86
++#include "types.h"
++#include "param.h"
++#include "user.h"
++#define SAY(msg) printf(1, "%s\n", msg)
++#define DONE(code) exit()
++#else
++#include "kernel/types.h"
++#include "kernel/param.h"
++#include "user/user.h"
++#define SAY(msg) printf("%s\n", msg)
++#define DONE(code) exit(code)
++#endif
++
++static void expect(int pass, char *message) {
++    if (!pass) {
++        SAY(message);
++        DONE(1);
++    }
++}
++
++int main(void) {
++    int pid = getpid();
++    expect(setreslimit(pid, NOFILE) == 0, "FAIL upper boundary");
++    expect(setreslimit(pid, 3) == 0, "FAIL lower usable boundary");
++    expect(setreslimit(0, 4) == -1, "FAIL zero PID");
++    expect(setreslimit(-1, 4) == -1, "FAIL negative PID");
++    expect(setreslimit(pid + 1, 4) == -1, "FAIL foreign PID");
++    expect(setreslimit(pid, 0) == -1, "FAIL zero limit");
++    expect(setreslimit(pid, -1) == -1, "FAIL negative limit");
++    expect(setreslimit(pid, NOFILE + 1) == -1, "FAIL excessive limit");
++    expect(setreslimit(pid, 2) == -1, "FAIL below current usage");
++    expect(dup(1) == -1, "FAIL enforcement or rollback");
++    expect(setreslimit(pid, 4) == 0, "FAIL raise limit");
++    int fd = dup(1);
++    expect(fd >= 0 && dup(1) == -1, "FAIL exactly one free slot");
++    close(fd);
++    expect(setreslimit(pid, 3) == 0, "FAIL close did not free slot");
++    SAY("PASS setreslimit");
++    DONE(0);
++}
+diff --git a/user/rltest.c b/user/rltest.c
+new file mode 100644
+index 0000000..419b0e0
+--- /dev/null
++++ b/user/rltest.c
+@@ -0,0 +1,109 @@
++// rltest: checks for the setreslimit(pid, limit) system call.
++// Rules: 1 <= limit <= NOFILE (16); the caller may change its own limit
++// or its child's; the limit may not go below the files already open.
++// Each "fill" child opens README until open() fails and exits with the
++// number of files it managed to open beyond stdin, stdout and stderr.
++#include "kernel/types.h"
++#include "kernel/fcntl.h"
++#include "user/user.h"
++
++static int failures = 0;
++
++static void
++ck(char *name, int ok)
++{
++  printf("%s: %s\n", ok ? "PASS" : "FAIL", name);
++  if (!ok)
++    failures++;
++}
++
++static int
++fill(void)
++{
++  int n = 0;
++  while (open("README", O_RDONLY) >= 0)
++    n++;
++  return n;
++}
++
++int
++main(void)
++{
++  int st, pid, p[2], a, b;
++  char c;
++
++  ck("negative limit rejected", setreslimit(getpid(), -1) == -1);
++  ck("zero limit rejected", setreslimit(getpid(), 0) == -1);
++  ck("limit over NOFILE rejected", setreslimit(getpid(), 17) == -1);
++  ck("unknown pid rejected", setreslimit(9999, 5) == -1);
++  ck("non-child pid rejected", setreslimit(1, 5) == -1);
++  ck("limit below open files rejected", setreslimit(getpid(), 2) == -1);
++
++  if (fork() == 0)
++    exit(fill());
++  wait(&st);
++  ck("default allows 13 more files", st == 13);
++
++  if (fork() == 0) {
++    setreslimit(getpid(), 5);
++    exit(fill());
++  }
++  wait(&st);
++  ck("limit 5 allows 2 more files", st == 2);
++
++  if (fork() == 0) {
++    setreslimit(getpid(), 5);
++    if (fork() == 0)
++      exit(fill());
++    wait(&st);
++    exit(st);
++  }
++  wait(&st);
++  ck("child inherits limit", st == 2);
++
++  if (fork() == 0) {
++    setreslimit(getpid(), 4);
++    a = pipe(p);                    // needs 2 descriptors, only 1 free
++    b = open("README", O_RDONLY);   // the half-made pipe must not leak fd 3
++    exit(a == -1 && b == 3);
++  }
++  wait(&st);
++  ck("pipe denied, no fd leaked", st == 1);
++
++  // The child keeps 0, 1, 2 and the read end of "go" (4 files) and tells the
++  // parent through "ready" once it has closed everything else. Only then may
++  // the parent set its limit to 4 but not to 3.
++  int go[2], ready[2];
++  pipe(go);
++  pipe(ready);
++  if ((pid = fork()) == 0) {
++    close(go[1]);
++    close(ready[0]);
++    write(ready[1], "r", 1);
++    close(ready[1]);
++    read(go[0], &c, 1);
++    close(go[0]);
++    exit(fill());
++  }
++  close(go[0]);
++  close(ready[1]);
++  read(ready[0], &c, 1);
++  close(ready[0]);
++  b = setreslimit(pid, 3);
++  a = setreslimit(pid, 4);
++  write(go[1], "x", 1);
++  close(go[1]);
++  wait(&st);
++  ck("parent limits child", a == 0 && b == -1 && st == 1);
++
++  if (fork() == 0) {
++    a = open("README", O_RDONLY);
++    setreslimit(getpid(), 4);
++    exit(read(a, &c, 1) == 1 && dup(0) == -1 && close(a) == 0 && dup(0) == 3);
++  }
++  wait(&st);
++  ck("at the limit, open files work and close frees a slot", st == 1);
++
++  printf("rltest: %d failed\n", failures);
++  exit(failures != 0);
++}
+diff --git a/user/user.h b/user/user.h
+index 29aad59..f5dc1ca 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -11,6 +11,7 @@ int write(int, const void *, int);
+ int read(int, void *, int);
+ int close(int);
+ int kill(int);
++int setreslimit(int, int);
+ int exec(const char *, char **);
+ int open(const char *, int);
+ int mknod(const char *, short, short);
+diff --git a/user/usys.pl b/user/usys.pl
+index 4d054e8..b90149e 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -43,3 +43,4 @@ entry("sbrk");
+ entry("pause");
+ entry("uptime");
+ entry("sync");
++entry("setreslimit");

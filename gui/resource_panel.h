@@ -8,12 +8,14 @@ class QTableWidget;
 class QTabWidget;
 class QLineEdit;
 class QPushButton;
+class ResourceRuntimePanel;
 class ResourcePanel : public QWidget {
   public:
     ResourcePanel(FleetDispatchManager &, std::function<void()> changed);
     void refresh();
     void request(int incident = 0);
     QString summary(int incident) const;
+    ResourceRuntimePanel *runtime() const { return runtime_; }
 
   private:
     FleetDispatchManager &fleet_;
@@ -25,6 +27,7 @@ class ResourcePanel : public QWidget {
     QLineEdit *search_;
     QTableWidget *stock_, *shelters_, *requests_, *matrix_, *history_, *alerts_, *report_;
     QGraphicsView *graph_;
+    ResourceRuntimePanel *runtime_ = nullptr;
     QList<QPair<QPushButton *, const char *>> buttons_;
     void editSite(bool shelter, bool edit);
     void move();

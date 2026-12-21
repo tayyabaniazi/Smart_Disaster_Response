@@ -49,4 +49,74 @@ A can finish first, taking Work to (3, 2). B can then finish, leaving (3, 3). Th
 
 The graph uses circles for shelters and squares for stock. Amber arrows show pending quantities toward stock. Teal arrows show held units toward shelters. Select a node for details. Depth-first search shows a representative cycle. With a single unit of each resource, a circular wait implies deadlock under the return-on-completion assumption. With multiple units a cycle can be harmless. Detection reduces actual pending requests against Work, skipping clients holding nothing. Holders still unable to finish are blocked. Impossible demands beyond physical supply are reported separately as shortages. An operator can break a wait by cancelling a request or arranging a return.
 
-The application claim ceiling is independent of the [proposed xv6 syscall](../xv6/README.md). The kernel source and target revision are absent.
+The application claim ceiling is independent of the kernel-level [`setreslimit` syscall](../xv6/README.md), which caps a process's open files in xv6.
+
+## OS runtime: the resource_manager process
+
+The database workflow above runs in the GUI. The operating-system mechanisms of the specification (M1 to M5) live in a separate process, `resource_manager`. The GUI starts it when it opens and stops it when it closes. **Resources & Shelters → Runtime (OS)** shows it.
+
+```
+./resource_manager --demo          # terminal walk-through of every mechanism; Ctrl+C to stop
+./resource_manager --experiment    # M6 timings -> data/resource_experiment.csv
+make test                          # includes tests/test_resource_runtime and tests/test_module_links
+```
+
+| Spec | What happens | Where |
+| --- | --- | --- |
+| M1 processes | Every allocation request runs in an `allocation_worker` child: `fork()`, `execv()`, then `waitpid()` reaps it. A worker killed with `kill -9` is reported as failed, its reservation is returned, and no zombie is left. | `worker_runner.cpp`, `allocation_worker.cpp` |
+| M2 pipes | Two unnamed pipes per worker: the job goes to its stdin, the verdict comes back on its stdout (`allocation_protocol.h`). The GUI talks to `resource_manager` the same way: commands in, `EVENT` lines out. | `worker_runner.cpp`, `manager_link.cpp` |
+| M2 FIFOs | Reads Fleet's `/tmp/disaster_dispatch_fifo` (incident, team, estimated needs, or `STATUS:COMPLETED`). Writes `/tmp/disaster_resource_fifo` for Incident (`ALLOCATED`, `UNAVAILABLE`, `DEFERRED`, `RELEASED`, `LOW_STOCK`, `SHORTAGE`, `SHELTER_LIMIT`, `EMERGENCY`). Formats are in `common/communication/fifo_protocol.h`. | `resource_runtime.cpp` |
+| M3 signals | `SIGUSR1` = low-stock alert, `SIGINT` = clean shutdown, `SIGUSR2` = coordinated emergency. The handler only writes one byte to a self-pipe; the signal thread does the work. | `resource_signals.cpp` |
+| M4 threads | 4 allocation-update threads (non-default scheduling attribute), an inventory thread (default attributes), a dispatch-FIFO listener and a signal thread. | `resource_runtime.cpp` |
+| M5 sync | `sem_t` with 3 allocation slots: at most 3 workers run at once. `pthread_mutex_t` on stock and shelter counts: checking and reserving happen in one locked step. | `resource_runtime.cpp` |
+
+### One request, step by step
+
+1. A request arrives from Fleet's FIFO, a GUI command or the demo, and goes into a queue. A sleeping allocation thread wakes up (condition variable).
+2. **Mutex locked.** The thread checks free stock, minus the emergency reserve for non-Critical incidents, and shelter places. If anything is short, the request is `UNAVAILABLE`, nothing changes and `SIGUSR1` is raised. Otherwise it copies the Banker state, then **reserves** the units straight away, so no other thread can promise them. **Mutex unlocked.**
+3. `sem_wait` takes one of the 3 slots. The worker is forked, gets the state through a pipe, runs Banker's `simulate()` and the graph's `analyze()`, and answers through the other pipe. `waitpid()` reaps it. `sem_post` frees the slot.
+4. If the answer is safe, the reservation stays: `ALLOCATED`. If it is unsafe (`DEFERRED`) or the worker failed (`FAILED`), the mutex is taken again and the reservation is given back.
+5. The result goes to Incident over the FIFO. The inventory thread notices items that fell to their minimum and raises `SIGUSR1`.
+
+Reserving before the worker runs is conservative. A request checked while another is still in flight sees those units as allocated. Giving units back never makes a safe state unsafe, so a rollback cannot invalidate another grant.
+
+### Scheduling attribute (M4)
+
+The allocation threads are created with `PTHREAD_EXPLICIT_SCHED`, not the default `PTHREAD_INHERIT_SCHED`, and ask for `SCHED_RR`. A normal user may not use real-time policies, so `pthread_create` then fails with `EPERM`. The runtime retries with an explicit `SCHED_OTHER` attribute, and the thread switches itself to `SCHED_BATCH`. glibc's `pthread_attr_setschedpolicy` rejects `SCHED_BATCH` with `EINVAL`, which is why that step happens after creation. The Runtime tab and `--demo` print the policy the kernel reports for each thread. To see real `SCHED_RR`, run `sudo setcap cap_sys_nice+ep ./resource_manager` once.
+
+### Coordinated Emergency Mode (Member 3 part)
+
+The GUI starts `resource_manager` as the leader of a new process group (`setpgid`). **Activate Coordinated Emergency Mode** sends one signal to that whole group with `killpg(group, SIGUSR2)`. On `SIGUSR2` the manager:
+
+- reserves 30% of every essential stock (water, food, medical) for Critical incidents only;
+- reports shortages and shelters at 90% or more of capacity to Incident over the FIFO;
+- emits `EMERGENCY` so the GUI shows the system-wide banner.
+
+Allocation workers are in the same group. They ignore `SIGUSR2` (set before `exec`, which keeps an ignored signal ignored), so an emergency never kills an allocation in progress. If the manager is killed during emergency mode, the GUI notices with `waitpid(WNOHANG)`, reaps it, removes its FIFOs and raises a notification.
+
+### Keeping the runtime in step with the database
+
+The GUI sends `STOCK` and `SHELTER` lines whenever the database changes. Categories are mapped to water, food and medical, the names Fleet uses. The runtime subtracts the units it has already reserved for Fleet incidents, so a resync never hands the same units out twice. Supplies for Fleet incidents are reserved in the runtime and returned when Fleet releases the team. Shelter requests in the database keep their own approval workflow.
+
+### FIFO details
+
+Writers open the FIFO, write one line and close it. A FIFO reports end-of-file when its last writer closes, and a reader that reopened at that moment would lose the next message. So `FifoLineReader` (`common/communication/fifo_io.h`) keeps its own write end open, and reopens only if the FIFO is replaced. `resource_manager` opens its dispatch FIFO before it reports that it has started, so Fleet's first message is never refused. Fleet never creates the FIFO: if it is missing, the Resource Manager is not running and the message is only logged.
+
+### M6 experiment
+
+X is the number of resource requests (10 to 400). Y is the allocation processing time. Every count uses the same random workload (fixed seed): 4 resource types, each incident holding part of its maximum and asking for more.
+
+| Requests | A: Banker's (ms) | B: allocation graph (ms) | Runtime with workers (ms) |
+| --- | --- | --- | --- |
+| 10 | 0.31 | 0.06 | 13.7 |
+| 25 | 1.90 | 0.12 | 31.4 |
+| 50 | 6.33 | 0.17 | 58.6 |
+| 100 | 19.6 | 0.26 | 118 |
+| 200 | 60.4 | 0.45 | 273 |
+| 400 | 215 | 0.82 | 654 |
+
+Measured on 2026-12-22, average of 5 runs. **Experiment** in the Resources tab re-runs it and draws the chart.
+
+- Banker's algorithm runs a full safety check per request, and each check scans all N incidents repeatedly. Doubling the requests roughly triples or quadruples the time.
+- The graph check is one pass over all edges plus a cycle search, so it grows about linearly. It only detects a deadlock that already exists; it does not prevent one.
+- The runtime column adds a real `fork` and `exec` per request, 3 at a time. Process creation, about 1.5 ms per request, dominates at small N. Banker's share grows with N: about a third of the total at 400 requests.

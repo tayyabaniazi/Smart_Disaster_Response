@@ -1,4 +1,5 @@
 #include "resource_panel.h"
+#include "resource_runtime_panel.h"
 #include "../coordination/agency_coordinator.h"
 #include "../fleet/dispatch_manager.h"
 #include "../incident/incident.h"
@@ -246,6 +247,10 @@ ResourcePanel::ResourcePanel(FleetDispatchManager &f, std::function<void()> chan
     box = page("History");
     history_ = table({"UTC", "Operator", "Agency", "Action", "Record", "Details", "Incident"});
     box->addWidget(history_);
+    // Module 3 OS runtime (separate resource_manager process) and M6 experiment.
+    runtime_ = new ResourceRuntimePanel;
+    tabs_->addTab(runtime_, "Runtime (OS)");
+    tabs_->addTab(new ResourceExperimentPanel, "Experiment");
 }
 void ResourcePanel::editSite(bool shelter, bool edit) {
     auto id = edit ? selected(shelter ? shelters_ : stock_) : QString();
@@ -470,6 +475,7 @@ void ResourcePanel::refresh() {
     try {
         Manager::syncFleet(fleet_);
         data_ = Manager::read(true);
+        runtime_->syncSnapshot(data_);  // keep the runtime's stock in step
     } catch (const std::exception &e) {
         data_ = {};
         error = e.what();

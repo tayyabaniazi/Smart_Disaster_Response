@@ -37,3 +37,9 @@ tests/*.db*
 /tests/test_banker
 /tests/test_resources
 /tests/test_resource_gui
+
+# Module 3 binaries and test outputs
+/allocation_worker
+/resource_manager
+/tests/test_resource_runtime
+/tests/test_module_links

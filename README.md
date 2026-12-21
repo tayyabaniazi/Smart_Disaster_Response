@@ -121,6 +121,8 @@ Executes:
 7. `./tests/test_banker` — multi-resource safety, rollback, cycles and deadlock.
 8. `./tests/test_resources` — database, access controls, allocation lifecycle, concurrent occupancy, incidents, map, Copilot and Fleet.
 9. `QT_QPA_PLATFORM=offscreen ./tests/test_resource_gui` — Qt validation, controls, tables and graph updates.
+10. `./tests/test_resource_runtime` — Module 3 OS runtime: allocation worker (`fork/exec/pipe/waitpid`, `kill -9`), SIGUSR1/SIGINT/SIGUSR2, semaphore limit, mutex (stock never negative), scheduling attribute, both FIFOs, GUI process link (`setpgid`, `killpg`), M6 experiment.
+11. `./tests/test_module_links` — Fleet assignment → dispatch FIFO → resource allocation → resource FIFO → Incident, and release.
 
 ### Run the Application
 ```bash
@@ -129,11 +131,15 @@ make run
 ./disaster_gui --login admin Admin@1234
 # Optional standalone Fleet FIFO daemon in a second terminal:
 ./fleet_dispatcher --sjf
+# Module 3 Resource Manager (the GUI starts it automatically; this is the terminal demo):
+./resource_manager --demo
+# Module 3 M6 experiment (also on Resources -> Experiment):
+./resource_manager --experiment
 ```
 
 ---
 
 ## 6. Known Limitations
-- **xv6 Kernel Extensions (`xv6/README.md`):** `xv6/` source tree and `riscv64-unknown-elf-gcc` / `qemu-system-riscv64` are not present in this environment (`setincidentprio()`, `dispatchstat()` and `setreslimit()` remain pending).
+- **xv6 Kernel Extensions (`xv6/README.md`):** `setreslimit()` is implemented as `xv6/setreslimit.patch` for xv6-riscv `fa2ddcb` and tested in QEMU. `setincidentprio()` and `dispatchstat()` remain pending.
 - **Live GPS & Live Traffic Closures:** Vehicle locations use station/manual coordinates unless GPS hardware is connected; live traffic closures require `TOMTOM_API_KEY`.
 - **External LLM Augmentation:** Runs a transparent local NLP/heuristic AI engine unless `OPENAI_API_KEY` or `GEMINI_API_KEY` is configured.

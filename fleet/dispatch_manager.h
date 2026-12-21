@@ -8,8 +8,19 @@
 #include <functional>
 #include <mutex>
 #include <pthread.h>
+#include <semaphore.h>
 #include <string>
+#include <sys/types.h>
 #include <vector>
+
+struct DispatchWorkerResult {
+    bool success = false;
+    pid_t parentPid = 0;
+    pid_t childPid = 0;
+    int exitCode = -1;
+    std::string pipeOutput;
+    std::string errorMessage;
+};
 
 #ifndef DISASTER_FIFO_PATH
 #define DISASTER_FIFO_PATH "/tmp/disaster_incident_fifo"
@@ -74,6 +85,18 @@ public:
     int retryWaitingRequests();
     bool releaseVehicleAndRetry(int vehicleId);
 
+    // M1 & M2: Real fork() + execl() + anonymous pipe() + waitpid() dispatch worker
+    DispatchWorkerResult runDispatchWorker(int incidentId,
+                                           int vehicleId,
+                                           const std::string& vehicleType,
+                                           const std::string& location,
+                                           const std::string& severity);
+    void setWorkerExecutablePath(const std::string& path);
+    int getAvailableDispatchSlots() const;
+
+    // M4: Start detached team-monitoring pthread (PTHREAD_CREATE_DETACHED)
+    bool startTeamMonitorThread();
+
     bool startFifoReceiver(const std::string& fifoPath = DISASTER_FIFO_PATH,
                            std::string* errorOut = nullptr);
     void stopFifoReceiver();
@@ -89,11 +112,17 @@ public:
 
 private:
     static void* receiverThreadEntry(void* arg);
+    static void* teamMonitorThreadEntry(void* arg);
     void runReceiverLoop();
 
     int selectBestAvailableVehicle(const std::string& requirement, const std::string& location) const;
 
     mutable std::mutex mutex_;
+    mutable sem_t dispatchCapacitySem_ {};
+    bool semInitialized_ = false;
+    std::string customWorkerPath_;
+    bool monitorStarted_ = false;
+    static constexpr int MAX_DISPATCH_SLOTS = 8;
     DispatchPolicy policy_ = DISPATCH_ROUND_ROBIN;
     int timeQuantum_ = 4;
     int nextRequestId_ = 1;

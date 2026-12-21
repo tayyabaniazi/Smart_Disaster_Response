@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <sstream>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
@@ -133,10 +134,161 @@ bool ensureFifoNode(const std::string& path, std::string& errOut) {
 }
 }  // namespace
 
-FleetDispatchManager::FleetDispatchManager() = default;
+FleetDispatchManager::FleetDispatchManager() {
+    if (::sem_init(&dispatchCapacitySem_, 0, MAX_DISPATCH_SLOTS) == 0) {
+        semInitialized_ = true;
+    }
+}
 
 FleetDispatchManager::~FleetDispatchManager() {
     stopFifoReceiver();
+    if (semInitialized_) {
+        ::sem_destroy(&dispatchCapacitySem_);
+        semInitialized_ = false;
+    }
+}
+
+void FleetDispatchManager::setWorkerExecutablePath(const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    customWorkerPath_ = path;
+}
+
+int FleetDispatchManager::getAvailableDispatchSlots() const {
+    if (!semInitialized_) return 0;
+    int val = 0;
+    if (::sem_getvalue(&dispatchCapacitySem_, &val) == 0) {
+        return val;
+    }
+    return 0;
+}
+
+DispatchWorkerResult FleetDispatchManager::runDispatchWorker(int incidentId,
+                                                             int vehicleId,
+                                                             const std::string& vehicleType,
+                                                             const std::string& location,
+                                                             const std::string& severity) {
+    DispatchWorkerResult res;
+    res.parentPid = ::getpid();
+
+    if (semInitialized_) {
+        while (::sem_wait(&dispatchCapacitySem_) == -1 && errno == EINTR) {}
+    }
+
+    int pipeFD[2];
+    if (::pipe(pipeFD) == -1) {
+        res.errorMessage = std::string("pipe() failed: ") + std::strerror(errno);
+        if (semInitialized_) ::sem_post(&dispatchCapacitySem_);
+        return res;
+    }
+
+    std::string workerBin;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        workerBin = customWorkerPath_.empty() ? "./dispatch_worker" : customWorkerPath_;
+    }
+
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        res.errorMessage = std::string("fork() failed: ") + std::strerror(errno);
+        ::close(pipeFD[0]);
+        ::close(pipeFD[1]);
+        if (semInitialized_) ::sem_post(&dispatchCapacitySem_);
+        return res;
+    }
+
+    if (pid == 0) {
+        ::close(pipeFD[0]);
+        std::string incStr = std::to_string(incidentId);
+        std::string vehStr = std::to_string(vehicleId);
+        std::string fdStr = std::to_string(pipeFD[1]);
+
+        ::execl(
+            workerBin.c_str(),
+            "dispatch_worker",
+            incStr.c_str(),
+            vehStr.c_str(),
+            vehicleType.c_str(),
+            location.c_str(),
+            severity.c_str(),
+            fdStr.c_str(),
+            static_cast<char*>(nullptr)
+        );
+
+        std::string errMsg = std::string("DISPATCH_ERR|execl failed: ") + std::strerror(errno);
+        ssize_t ignored = ::write(pipeFD[1], errMsg.c_str(), errMsg.size());
+        (void)ignored;
+        ::close(pipeFD[1]);
+        ::_exit(127);
+    }
+
+    res.childPid = pid;
+    ::close(pipeFD[1]);
+
+    char buffer[1024];
+    std::string output;
+    ssize_t bytesRead = 0;
+    while (true) {
+        bytesRead = ::read(pipeFD[0], buffer, sizeof(buffer));
+        if (bytesRead > 0) {
+            output.append(buffer, static_cast<size_t>(bytesRead));
+        } else if (bytesRead == -1 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    ::close(pipeFD[0]);
+
+    int status = 0;
+    pid_t waited = -1;
+    do {
+        waited = ::waitpid(pid, &status, 0);
+    } while (waited == -1 && errno == EINTR);
+
+    if (semInitialized_) ::sem_post(&dispatchCapacitySem_);
+
+    res.pipeOutput = output;
+    if (waited == -1) {
+        res.errorMessage = std::string("waitpid() failed: ") + std::strerror(errno);
+        return res;
+    }
+
+    if (WIFEXITED(status)) {
+        res.exitCode = WEXITSTATUS(status);
+    }
+
+    if (!WIFEXITED(status) || res.exitCode != 0 || output.rfind("DISPATCH_OK|", 0) != 0) {
+        res.errorMessage = "Dispatch worker failed (exit=" + std::to_string(res.exitCode) + "): " + output;
+        return res;
+    }
+
+    res.success = true;
+    return res;
+}
+
+void* FleetDispatchManager::teamMonitorThreadEntry(void* arg) {
+    auto* mgr = static_cast<FleetDispatchManager*>(arg);
+    // Detached monitor thread performs a brief health snapshot and exits cleanly
+    auto stats = mgr->getStatistics();
+    (void)stats;
+    return nullptr;
+}
+
+bool FleetDispatchManager::startTeamMonitorThread() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (monitorStarted_) return true;
+
+    pthread_attr_t attr;
+    if (::pthread_attr_init(&attr) != 0) return false;
+    ::pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+
+    pthread_t tid {};
+    int rc = ::pthread_create(&tid, &attr, &FleetDispatchManager::teamMonitorThreadEntry, this);
+    ::pthread_attr_destroy(&attr);
+    if (rc != 0) return false;
+
+    monitorStarted_ = true;
+    return true;
 }
 
 void FleetDispatchManager::setPolicy(DispatchPolicy policy) {

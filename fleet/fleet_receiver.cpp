@@ -8,17 +8,23 @@
 
 namespace {
 volatile sig_atomic_t gStopRequested = 0;
+volatile sig_atomic_t gDispatchSignalCount = 0;
 
-void handleSigInt(int) {
-    gStopRequested = 1;
+void handleSignal(int sig) {
+    if (sig == SIGINT) {
+        gStopRequested = 1;
+    } else if (sig == SIGUSR1) {
+        gDispatchSignalCount = gDispatchSignalCount + 1;
+    }
 }
 }  // namespace
 
 int main(int argc, char* argv[]) {
     struct sigaction sa {};
-    sa.sa_handler = handleSigInt;
+    sa.sa_handler = handleSignal;
     sigemptyset(&sa.sa_mask);
     ::sigaction(SIGINT, &sa, nullptr);
+    ::sigaction(SIGUSR1, &sa, nullptr);
 
     loadVehicles();
 

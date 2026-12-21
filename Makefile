@@ -59,7 +59,7 @@ GUI_OBJS := $(patsubst %.cpp,$(BUILD_DIR)/%.qt.o,$(GUI_SRCS))
 
 .PHONY: all clean test run
 
-all: disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app
+all: disaster_gui incident_worker dispatch_worker fifo_sender fifo_receiver fleet_dispatcher incident_app
 
 $(BUILD_DIR)/%.o: %.cpp
 	@mkdir -p $(dir $@)
@@ -73,6 +73,9 @@ disaster_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS) $(FLEE
 	$(CXX) $(CXXFLAGS) $^ $(QT_LIBS) -o $@
 
 incident_worker: incident/incident_worker.cpp
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+dispatch_worker: fleet/dispatch_worker.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@
 
 fifo_sender: $(BUILD_DIR)/common/logging/event_logger.o $(INCIDENT_OBJS) incident/fifo_sender.cpp
@@ -114,7 +117,7 @@ tests/test_resources: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(AI_OBJS) $(INTEL_OBJS
 tests/test_resource_gui: $(COMMON_QT_OBJS) $(INCIDENT_OBJS) $(FLEET_OBJS) $(PLATFORM_OBJS) $(BUILD_DIR)/gui/resource_panel.qt.o tests/test_resource_gui.cpp
 	$(CXX) $(CXXFLAGS) $(QT_CFLAGS) $^ $(QT_LIBS) -o $@
 
-test: tests/test_resource_gui tests/test_banker tests/test_resources incident_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
+test: tests/test_resource_gui tests/test_banker tests/test_resources incident_worker dispatch_worker tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows
 	./tests/test_incident
 	./tests/test_fleet
 	./tests/test_integration
@@ -129,6 +132,6 @@ run: all
 	./disaster_gui
 
 clean:
-	rm -rf $(BUILD_DIR) disaster_gui incident_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
+	rm -rf $(BUILD_DIR) disaster_gui incident_worker dispatch_worker fifo_sender fifo_receiver fleet_dispatcher incident_app \
 	       tests/test_incident tests/test_fleet tests/test_integration tests/test_ai_and_intel tests/test_natasha_platform tests/test_eoc_workflows \
 	       tests/test_banker tests/test_resources tests/test_resource_gui tests/tmp_*.txt tests/tmp_*.db*

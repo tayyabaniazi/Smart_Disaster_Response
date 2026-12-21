@@ -151,12 +151,37 @@ int testDispatchAndFifoReceiver() {
     return 0;
 }
 
+int testDispatchWorkerAndOsPrimitives() {
+    FleetDispatchManager mgr;
+
+    CHECK(mgr.getAvailableDispatchSlots() == 8, "Initial dispatch capacity semaphore == 8");
+    CHECK(mgr.startTeamMonitorThread(), "Detached team-monitoring pthread started");
+
+    auto res = mgr.runDispatchWorker(55, 1, "Ambulance", "Islamabad", "Critical");
+    CHECK(res.success, ("Dispatch worker should succeed: " + res.errorMessage).c_str());
+    CHECK(res.childPid > 0 && res.parentPid == ::getpid(), "Valid parent/child PIDs");
+    CHECK(res.exitCode == 0, "Dispatch worker exited 0");
+    CHECK(res.pipeOutput.find("DISPATCH_OK|INC=55|VEH=1") != std::string::npos,
+          "Anonymous pipe returned validated dispatch worker output");
+    CHECK(mgr.getAvailableDispatchSlots() == 8, "Dispatch semaphore released back to 8");
+
+    mgr.setWorkerExecutablePath("/nonexistent/dispatch_worker_missing");
+    auto failRes = mgr.runDispatchWorker(55, 1, "Ambulance", "Islamabad", "Critical");
+    mgr.setWorkerExecutablePath("");
+    CHECK(!failRes.success && failRes.exitCode == 127, "Missing worker binary fails cleanly with exit 127");
+    CHECK(mgr.getAvailableDispatchSlots() == 8, "Dispatch semaphore released even on failure");
+
+    std::cout << "[PASS] Fleet Dispatch Worker (fork/exec/pipe/waitpid), Semaphore & Detached Thread\n";
+    return 0;
+}
+
 int main() {
     int rc = 0;
     rc |= testVehicleCRUDAndGuards();
     rc |= testRoundRobinScheduling();
     rc |= testSJFScheduling();
     rc |= testDispatchAndFifoReceiver();
+    rc |= testDispatchWorkerAndOsPrimitives();
 
     if (rc == 0) {
         std::cout << "\nALL NATASHA FLEET DISPATCHER TESTS PASSED!\n";

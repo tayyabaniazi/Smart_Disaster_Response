@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -175,6 +176,60 @@ int testDispatchWorkerAndOsPrimitives() {
     return 0;
 }
 
+int testMissingSpecFeatures() {
+    const std::string tmpFile = "tests/tmp_spec_vehicles.txt";
+    const char* resFifo = "/tmp/test_fleet_to_resource_fifo";
+    std::remove(tmpFile.c_str());
+    ::unlink(resFifo);
+    ::mkfifo(resFifo, 0666);
+
+    setVehiclesDataFile(tmpFile);
+    clearVehiclesInMemory();
+
+    Vehicle v;
+    v.type = "Ambulance"; v.location = "Islamabad"; v.estimatedResponseMin = 5.0;
+    CHECK(addVehicleRecord(v), "Seed vehicle for spec tests");
+
+    FleetDispatchManager mgr;
+
+    // 1. M2: Fleet -> Resource Manager named FIFO
+    int rfd = ::open(resFifo, O_RDONLY | O_NONBLOCK);
+    CHECK(rfd >= 0, "Open Resource FIFO reader");
+    CHECK(mgr.sendResourceRequestFifo(77, 1, "Medical Kits, Stretcher", resFifo),
+          "Send Fleet -> Resource FIFO message");
+    char buf[256] {};
+    ssize_t n = ::read(rfd, buf, sizeof(buf) - 1);
+    ::close(rfd);
+    ::unlink(resFifo);
+    std::string out(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    CHECK(out.find("INCIDENT:77|TEAM:1|RESOURCES:Medical Kits, Stretcher") != std::string::npos,
+          "Resource FIFO payload matches expected format");
+
+    // 2. Group Extra Feature (Member 2): Emergency Mode pauses Low/Medium, dispatches Critical
+    mgr.setEmergencyMode(true);
+    CHECK(mgr.isEmergencyMode(), "Emergency Mode enabled");
+    IncomingDispatchRequest lowRec, critRec;
+    CHECK(!mgr.dispatchIncidentRequest(201, "Debris", "Sector F", "Low", "Ambulance", lowRec),
+          "Low-priority dispatch paused in Emergency Mode");
+    CHECK(lowRec.status == "Paused (Emergency Mode)", "Low-priority status marked paused");
+    CHECK(mgr.dispatchIncidentRequest(202, "Collapse", "Sector G", "Critical", "Ambulance", critRec),
+          "Critical dispatch prioritized in Emergency Mode");
+    CHECK(critRec.status == "Dispatched", "Critical incident dispatched");
+    mgr.setEmergencyMode(false);
+
+    // 3. M6 Experiment: request count vs average completion time
+    auto exp = mgr.runDispatchExperiment({4, 8, 12});
+    CHECK(exp.size() == 3, "Experiment returned 3 data points");
+    CHECK(exp[0].requestCount == 4 && exp[0].rrAvgCompletionMin > 0.0 && exp[0].sjfAvgCompletionMin > 0.0,
+          "Valid RR and SJF completion times for n=4");
+    CHECK(exp[2].requestCount == 12 && exp[2].rrAvgCompletionMin > exp[0].rrAvgCompletionMin,
+          "Average completion time scales with request count");
+
+    std::remove(tmpFile.c_str());
+    std::cout << "[PASS] Fleet->Resource FIFO, Emergency Mode pause/prioritize, and M6 Experiment\n";
+    return 0;
+}
+
 int main() {
     int rc = 0;
     rc |= testVehicleCRUDAndGuards();
@@ -182,6 +237,7 @@ int main() {
     rc |= testSJFScheduling();
     rc |= testDispatchAndFifoReceiver();
     rc |= testDispatchWorkerAndOsPrimitives();
+    rc |= testMissingSpecFeatures();
 
     if (rc == 0) {
         std::cout << "\nALL NATASHA FLEET DISPATCHER TESTS PASSED!\n";

@@ -26,6 +26,16 @@ struct DispatchWorkerResult {
 #define DISASTER_FIFO_PATH "/tmp/disaster_incident_fifo"
 #endif
 
+#ifndef FLEET_RESOURCE_FIFO_PATH
+#define FLEET_RESOURCE_FIFO_PATH "/tmp/disaster_fleet_resource_fifo"
+#endif
+
+struct DispatchExperimentPoint {
+    int requestCount = 0;
+    double rrAvgCompletionMin = 0.0;
+    double sjfAvgCompletionMin = 0.0;
+};
+
 enum DispatchPolicy {
     DISPATCH_ROUND_ROBIN = 0,
     DISPATCH_SJF = 1
@@ -97,6 +107,20 @@ public:
     // M4: Start detached team-monitoring pthread (PTHREAD_CREATE_DETACHED)
     bool startTeamMonitorThread();
 
+    // M2: Named FIFO out (Fleet Dispatcher -> Resource Manager)
+    bool sendResourceRequestFifo(int incidentId,
+                                 int teamId,
+                                 const std::string& resourceNeeds,
+                                 const std::string& fifoPath = FLEET_RESOURCE_FIFO_PATH) const;
+
+    // Group Extra Feature (Member 2): pause Low/Medium dispatches, prioritise Critical/High
+    void setEmergencyMode(bool enabled);
+    bool isEmergencyMode() const;
+
+    // M6 Experiment: X = number of dispatch requests, Y = avg completion (turnaround) time
+    std::vector<DispatchExperimentPoint> runDispatchExperiment(
+        const std::vector<int>& requestCounts = {5, 10, 20, 40}) const;
+
     bool startFifoReceiver(const std::string& fifoPath = DISASTER_FIFO_PATH,
                            std::string* errorOut = nullptr);
     void stopFifoReceiver();
@@ -122,6 +146,7 @@ private:
     bool semInitialized_ = false;
     std::string customWorkerPath_;
     bool monitorStarted_ = false;
+    bool emergencyMode_ = false;
     static constexpr int MAX_DISPATCH_SLOTS = 8;
     DispatchPolicy policy_ = DISPATCH_ROUND_ROBIN;
     int timeQuantum_ = 4;

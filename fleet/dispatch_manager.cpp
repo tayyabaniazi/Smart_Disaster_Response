@@ -291,6 +291,60 @@ bool FleetDispatchManager::startTeamMonitorThread() {
     return true;
 }
 
+bool FleetDispatchManager::sendResourceRequestFifo(int incidentId,
+                                                   int teamId,
+                                                   const std::string& resourceNeeds,
+                                                   const std::string& fifoPath) const {
+    if (incidentId <= 0 || teamId <= 0) return false;
+    std::string err;
+    if (!ensureFifoNode(fifoPath, err)) return false;
+
+    int fd = ::open(fifoPath.c_str(), O_WRONLY | O_NONBLOCK);
+    if (fd == -1) return false;  // No reader attached (non-blocking)
+
+    std::string msg = "INCIDENT:" + std::to_string(incidentId) +
+                      "|TEAM:" + std::to_string(teamId) +
+                      "|RESOURCES:" + resourceNeeds + "\n";
+    ssize_t written = ::write(fd, msg.c_str(), msg.size());
+    ::close(fd);
+    return written == static_cast<ssize_t>(msg.size());
+}
+
+void FleetDispatchManager::setEmergencyMode(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    emergencyMode_ = enabled;
+}
+
+bool FleetDispatchManager::isEmergencyMode() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return emergencyMode_;
+}
+
+std::vector<DispatchExperimentPoint> FleetDispatchManager::runDispatchExperiment(
+    const std::vector<int>& requestCounts) const {
+    std::vector<DispatchExperimentPoint> results;
+    int q = getTimeQuantum();
+    for (int n : requestCounts) {
+        if (n <= 0) continue;
+        std::vector<FleetDispatchJob> jobs;
+        jobs.reserve(static_cast<size_t>(n));
+        for (int i = 0; i < n; i++) {
+            FleetDispatchJob j;
+            j.jobId = i + 1;
+            j.incidentId = i + 1;
+            j.label = "ExpReq#" + std::to_string(i + 1);
+            j.arrivalTime = i;
+            j.burstTime = 3 + (i % 7);
+            j.priority = 1 + (i % 4);
+            jobs.push_back(j);
+        }
+        auto rr = runFleetRoundRobin(jobs, q);
+        auto sjf = runFleetSJF(jobs);
+        results.push_back({n, rr.averageTurnaroundTime, sjf.averageTurnaroundTime});
+    }
+    return results;
+}
+
 void FleetDispatchManager::setPolicy(DispatchPolicy policy) {
     std::lock_guard<std::mutex> lock(mutex_);
     policy_ = policy;
@@ -387,26 +441,35 @@ bool FleetDispatchManager::dispatchIncidentRequest(int incidentId,
         req.policyUsed = (policy_ == DISPATCH_ROUND_ROBIN) ? "Round Robin" : "SJF";
         req.timestamp = currentTimeStr();
 
-        int chosenVehicleId = selectBestAvailableVehicle(req.requiredVehicleType, req.location);
-        if (chosenVehicleId > 0 && assignVehicleRecord(chosenVehicleId, incidentId, true)) {
-            Vehicle chosen;
-            getVehicleById(chosenVehicleId, chosen);
-            req.status = "Dispatched";
-            req.assignedVehicleId = chosenVehicleId;
-            req.estimatedDurationMin = static_cast<int>(chosen.estimatedResponseMin);
-            req.notes = "Assigned " + chosen.type + " #" + std::to_string(chosen.id) +
-                        " (" + chosen.location + ") via " + req.policyUsed;
-            if (policy_ == DISPATCH_ROUND_ROBIN) {
-                rrCursor_++;
-            }
-            assigned = true;
-        } else {
-            req.status = "Waiting for Resources";
+        if (emergencyMode_ && priorityRankFromSeverity(req.severity) >= 3) {
+            req.status = "Paused (Emergency Mode)";
             req.assignedVehicleId = 0;
             req.estimatedDurationMin = static_cast<int>(defaultResponseMinutesForType(req.requiredVehicleType));
-            req.notes = "No available vehicle for requirement (" + req.requiredVehicleType +
-                        "); queued in Waiting for Resources.";
+            req.notes = "Paused low-priority dispatch during Coordinated Emergency Mode.";
             pendingRequests_.push_back(req);
+        } else {
+            int chosenVehicleId = selectBestAvailableVehicle(req.requiredVehicleType, req.location);
+            if (chosenVehicleId > 0 && assignVehicleRecord(chosenVehicleId, incidentId, true)) {
+                Vehicle chosen;
+                getVehicleById(chosenVehicleId, chosen);
+                req.status = "Dispatched";
+                req.assignedVehicleId = chosenVehicleId;
+                req.estimatedDurationMin = static_cast<int>(chosen.estimatedResponseMin);
+                req.notes = "Assigned " + chosen.type + " #" + std::to_string(chosen.id) +
+                            " (" + chosen.location + ") via " + req.policyUsed;
+                if (policy_ == DISPATCH_ROUND_ROBIN) {
+                    rrCursor_++;
+                }
+                assigned = true;
+                sendResourceRequestFifo(incidentId, chosenVehicleId, req.requiredVehicleType);
+            } else {
+                req.status = "Waiting for Resources";
+                req.assignedVehicleId = 0;
+                req.estimatedDurationMin = static_cast<int>(defaultResponseMinutesForType(req.requiredVehicleType));
+                req.notes = "No available vehicle for requirement (" + req.requiredVehicleType +
+                            "); queued in Waiting for Resources.";
+                pendingRequests_.push_back(req);
+            }
         }
 
         dispatchHistory_.push_back(req);

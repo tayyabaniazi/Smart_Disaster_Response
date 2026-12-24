@@ -1,2 +1,6 @@
-1 "Flood" "Critical" "islamabad" "nxKNXKJS" "Resolved" "13-12-2026 12:01 AM"
-2 "Earthquake" "Medium" "islamabad" "Earthquake reported in Islamabad. Emergency response teams are required." "Active" "13-12-2026 12:03 AM"
+1 1 "Flood" "Critical" "Muzaffarabad" "[DEMO] Evacuate low-lying riverbanks immediately." "Active" "23-12-2026 09:10 AM"
+2 2 "Earthquake" "Critical" "Islamabad" "[DEMO] Aftershock advisory issued for Sector F-10." "Active" "23-12-2026 09:18 AM"
+3 3 "Fire" "High" "Rawalpindi" "[DEMO] Fire Trucks requested on Murree Road." "Active" "23-12-2026 09:24 AM"
+4 4 "Medical Emergency" "High" "Lahore" "[DEMO] Trauma units alerted on Ring Road." "Acknowledged" "23-12-2026 09:30 AM"
+5 7 "Landslide" "Medium" "Gilgit" "[DEMO] Heavy machinery moving toward Danyore." "Acknowledged" "23-12-2026 09:42 AM"
+6 10 "Drainage Blockage" "Low" "Hyderabad" "[DEMO] Drain cleared; normal traffic resumed." "Resolved" "23-12-2026 08:50 AM"

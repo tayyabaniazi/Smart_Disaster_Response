@@ -1,1 +1,10 @@
-1 "AMBULANCE" "ISLAMABAD" 1 1
+1 "Disaster Response Unit" "Muzaffarabad" 1 1 9.0 0 "2026-12-24 04:08:51"
+2 "Rescue Vehicle" "Islamabad" 1 2 8.0 0 "2026-12-24 04:08:51"
+3 "Fire Truck" "Rawalpindi" 1 3 6.5 0 "2026-12-24 04:08:51"
+4 "Ambulance" "Lahore" 1 4 5.0 0 "2026-12-24 04:08:51"
+5 "Ambulance" "Islamabad" 0 0 5.5 0 ""
+6 "Fire Truck" "Karachi" 1 5 7.5 0 "2026-12-24 04:08:51"
+7 "Rescue Vehicle" "Peshawar" 1 6 8.5 0 "2026-12-24 04:08:51"
+8 "Police Vehicle" "Multan" 0 0 4.5 0 ""
+9 "Disaster Response Unit" "Gilgit" 1 7 11.0 0 "2026-12-24 04:08:51"
+10 "Police Vehicle" "Quetta" 1 9 5.0 0 "2026-12-24 04:08:51"

@@ -1,1 +1,10 @@
-1 "ambulance" "lahore" "ijaihixHI" 3 0
+1 "Flood" "Muzaffarabad" "[DEMO] Flash flood rising near Neelum Bridge; 120 residents stranded." 1 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+2 "Earthquake" "Islamabad" "[DEMO] 5.6 magnitude tremor in Sector F-10; structural inspection needed." 1 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+3 "Fire" "Rawalpindi" "[DEMO] Commercial plaza fire on Murree Road; smoke on upper floors." 1 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+4 "Medical Emergency" "Lahore" "[DEMO] Multi-vehicle collision on Ring Road; triage required." 2 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+5 "Building Collapse" "Karachi" "[DEMO] Partial warehouse roof collapse in SITE area; rescue team requested." 2 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+6 "Gas Explosion" "Peshawar" "[DEMO] Pipeline rupture near Ring Road market; area cordoned." 2 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+7 "Landslide" "Gilgit" "[DEMO] Karakoram Highway blocked near Danyore; ambulance route diverted." 3 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+8 "Traffic Accident" "Multan" "[DEMO] Bus breakdown & minor injuries near Chowk Kumharanwala." 3 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+9 "Power Outage" "Quetta" "[DEMO] Feeder fault affecting clinic backup generator." 4 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0
+10 "Drainage Blockage" "Hyderabad" "[DEMO] Storm drain overflow cleared after pump deployment." 4 0 1798103331 0 0 0.00 0.00 6 "2026-12-24 04:08:51" 0.00000 0.00000 0 0 0 "EOC_CENTRAL" 0

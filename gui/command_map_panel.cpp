@@ -18,6 +18,7 @@
 #include <QSplitter>
 #include <QVBoxLayout>
 #include <QWheelEvent>
+#include <QCoreApplication>
 
 #include <algorithm>
 #include <cmath>

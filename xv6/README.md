@@ -2,22 +2,66 @@
 
 ## Current Environment Status
 
-The `xv6/` directory in this repository is currently empty (no `xv6-riscv` or `xv6-public` kernel source tree is present), and the cross-compilation/emulation toolchain (`riscv64-unknown-elf-gcc`, `qemu-system-riscv64`) is not installed on this host.
+- **Toolchain:** `riscv64-linux-gnu-gcc` (Ubuntu 9.4.0) and `qemu-system-riscv64` (QEMU 4.2.1).
+- **Kernel Source:** Official MIT `xv6-riscv` cloned into `xv6/xv6-riscv/` at commit `5a1a4d4` (pre-`sstc`, directly compatible with QEMU 4.2.1 and GCC 9.4.0).
+- **Separation:** All kernel/user changes live exclusively inside `xv6/xv6-riscv/`; the existing C++/Qt application is untouched.
 
-Per project engineering rules, kernel system calls are **not** fabricated without inspecting the actual xv6 source tree and verifying compilation and QEMU execution.
-
-## Planned System Calls (Pending xv6 Source Tree & Toolchain)
+## System Calls Status
 
 1. **`setincidentprio(int pid, int priority)` — Tayyaba Niazi (Incident Manager)**
    - Registers system call number in `kernel/syscall.h` and dispatch entry in `kernel/syscall.c`.
    - Adds user-space stub in `user/usys.pl` and declaration in `user/user.h`.
    - Validates target `pid` and `priority` bounds, safely acquires `p->lock` in `kernel/proc.c`, updates process priority field in `struct proc`, and updates `scheduler()` selection logic.
-   - Verified via dedicated user-space test program in `user/`.
+   - Pending implementation.
 
-2. **`dispatchstat(...)` — Natasha Hassan (Fleet Dispatcher)**
-   - Registers system call number in `kernel/syscall.h` and `kernel/syscall.c`.
-   - Copies kernel process/scheduling dispatch telemetry safely to user space via `copyout()`.
-   - Verified via dedicated user-space test program in `user/`.
+2. **`dispatchstat(int pid, struct dispatch_stat *dst)` — Natasha Hassan (Fleet Dispatcher) [IMPLEMENTED & VERIFIED IN QEMU]**
+   - **Syscall number:** `SYS_dispatchstat = 22` (`kernel/syscall.h`).
+   - **Signature:** `int dispatchstat(int pid, struct dispatch_stat *dst);`
+   - **Return value:** `0` on success; `-1` if `pid <= 0`, no active process matches `pid`, or `copyout()` fails (e.g., invalid/NULL user pointer).
+   - **Metrics tracked (chosen to capture scheduling/dispatch behavior per process):**
+     | Field | Type | Where Updated | Meaning |
+     |---|---|---|---|
+     | `pid` | `int` | `allocproc()` | Process ID |
+     | `state` | `int` | `proc.c` | Current `enum procstate` (`UNUSED`..`ZOMBIE`) |
+     | `dispatch_count` | `uint64` | `scheduler()` | Times process was selected (`RUNNABLE -> RUNNING`) and dispatched onto a CPU |
+     | `yield_count` | `uint64` | `yield()` | Times process voluntarily relinquished the CPU |
+     | `sleep_count` | `uint64` | `sleep()` | Times process blocked waiting on a channel |
+     | `last_ticks` | `uint64` | `scheduler()` | Kernel `ticks` snapshot when most recently dispatched |
+     | `total_ticks` | `uint64` | `scheduler()` | Accumulated `ticks` elapsed while scheduled on a CPU |
+     | `syscalls` | `uint64` | `syscall()` | Total system calls invoked by the process |
+     | `name[16]` | `char[16]` | `proc.c` | Process name |
+   - **Synchronization & safety:** Counters are initialized in `allocproc()`, reset in `freeproc()`, updated/read under `p->lock` (`ticks` loaded via `__atomic_load_n(&ticks, __ATOMIC_RELAXED)` to avoid lock-ordering issues with `tickslock`), and copied to user space safely via `copyout()`.
+   - **Files added/modified in `xv6/xv6-riscv/`:**
+     - `kernel/dispatchstat.h` — shared `struct dispatch_stat` definition
+     - `kernel/proc.h` — dispatch tracking fields added to `struct proc`
+     - `kernel/proc.c` — init/reset, instrumentation in `scheduler()`, `yield()`, `sleep()`, and `kdispatchstat(int pid, uint64 addr)`
+     - `kernel/defs.h` — `kdispatchstat` prototype
+     - `kernel/syscall.h` — `#define SYS_dispatchstat 22`
+     - `kernel/syscall.c` — `p->syscalls++`, `sys_dispatchstat` prototype and table entry
+     - `kernel/sysproc.c` — `sys_dispatchstat(void)` wrapper
+     - `user/usys.pl` — `entry("dispatchstat");`
+     - `user/user.h` — `struct dispatch_stat;` and `dispatchstat` declaration
+     - `user/dstat_test.c` — userspace test (named `dstat_test` to satisfy xv6 `DIRSIZ` limit of 14 chars)
+     - `Makefile` — `$U/_dstat_test` added to `UPROGS`
+   - **Build & Test Instructions:**
+     ```bash
+     cd xv6/xv6-riscv
+     make kernel/kernel fs.img
+     make qemu
+     # Inside the xv6 shell:
+     $ dstat_test
+     # Press Ctrl+A then X to exit QEMU
+     ```
+   - **Verified QEMU Output:**
+     ```text
+     $ dstat_test
+     === Member 2 dispatchstat(pid, &st) Test ===
+     [self-before] pid=3 name=dstat_test state=RUNNING dispatches=7 yields=1 sleeps=5 last_ticks=6 total_ticks=1 syscalls=49
+     [self-after] pid=3 name=dstat_test state=RUNNING dispatches=11 yields=2 sleeps=8 last_ticks=10 total_ticks=2 syscalls=171
+     [child] pid=4 name=dstat_test state=RUNNABLE dispatches=2 yields=0 sleeps=2 last_ticks=12 total_ticks=0 syscalls=1
+     PASS: invalid PID (-1, 99999) and NULL pointer rejected with -1
+     PASS: dispatchstat syscall verified successfully!
+     ```
 
 3. **Zille's proposed `setreslimit(int pid, int resource_limit)`**
 

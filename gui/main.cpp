@@ -392,14 +392,28 @@ int main(int argc, char* argv[]) {
         "background-color: #FEF3C7; color: #B45309; border: 1px solid #FDE68A; font-size: 11px; font-weight: 600;"
         "padding: 6px 12px; border-radius: 12px;"
     );
+    QPushButton* demoDataBtn = createActionButton("Load Demo Data", "#4F46E5");
+    QPushButton* emergencyModeBtn = createActionButton("Activate Coordinated Emergency Mode", "#DC2626");
+    emergencyModeBtn->setCheckable(true);
     QPushButton* logoutBtn = createActionButton("Switch User", "#64748B");
 
     topBar->addWidget(pageHeading);
     topBar->addStretch();
+    topBar->addWidget(demoDataBtn);
+    topBar->addWidget(emergencyModeBtn);
     topBar->addWidget(notifPill);
     topBar->addWidget(operatorPill);
     topBar->addWidget(logoutBtn);
     mainCol->addLayout(topBar);
+
+    QLabel* globalEmergencyBanner = new QLabel(
+        "SYSTEM STATUS: NORMAL OPERATIONS — All modules (Incident, Fleet, Resource) running normally."
+    );
+    globalEmergencyBanner->setStyleSheet(
+        "background-color: #ECFDF5; color: #065F46; border: 1px solid #A7F3D0;"
+        "padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;"
+    );
+    mainCol->addWidget(globalEmergencyBanner);
 
     QStackedWidget* stack = new QStackedWidget;
     mainCol->addWidget(stack, 1);
@@ -1387,6 +1401,177 @@ int main(int argc, char* argv[]) {
         expBestLbl->setText(QString::fromStdString(report.bestAlgorithm));
         expChart->setExperimentReport(report);
         expSummaryLbl->setText(QString::fromStdString(report.analysisExplanation));
+    });
+
+    // Coordinated Emergency Mode button (Group Extra Feature)
+    QObject::connect(emergencyModeBtn, &QPushButton::toggled, [&](bool active) {
+        if (fleetPanel) {
+            fleetPanel->dispatchManager().setEmergencyMode(active);
+        }
+        if (active) {
+            emergencyModeBtn->setText("Deactivate Emergency Mode");
+            emergencyModeBtn->setStyleSheet("background-color: #7F1D1D; color: white; padding: 8px 14px; border-radius: 6px; font-weight: bold;");
+            globalEmergencyBanner->setText(
+                "COORDINATED EMERGENCY MODE ACTIVE — Low/Medium dispatches paused | Critical/High incidents prioritized | Signal dispatched."
+            );
+            globalEmergencyBanner->setStyleSheet(
+                "background-color: #FEE2E2; color: #991B1B; border: 2px solid #EF4444;"
+                "padding: 7px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;"
+            );
+            sendPriorityAlert();
+            NotificationCenter::instance().pushNotification(
+                "coord_emergency_active", "Critical", "SIGNAL",
+                "Coordinated Emergency Mode Activated",
+                "Low-priority dispatches paused; teams prioritized for Critical/High incidents.",
+                "ALL", 0
+            );
+            EventLogger::instance().log("SIGNAL", "WARNING", "Coordinated Emergency Mode ACTIVATED from top bar.");
+        } else {
+            emergencyModeBtn->setText("Activate Coordinated Emergency Mode");
+            emergencyModeBtn->setStyleSheet("background-color: #DC2626; color: white; padding: 8px 14px; border-radius: 6px; font-weight: bold;");
+            globalEmergencyBanner->setText(
+                "SYSTEM STATUS: NORMAL OPERATIONS — All modules (Incident, Fleet, Resource) running normally."
+            );
+            globalEmergencyBanner->setStyleSheet(
+                "background-color: #ECFDF5; color: #065F46; border: 1px solid #A7F3D0;"
+                "padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;"
+            );
+            EventLogger::instance().log("SIGNAL", "INFO", "Coordinated Emergency Mode DEACTIVATED.");
+        }
+        refreshAll();
+    });
+
+    // Safe Demo Data Loader (never overwrites real data without explicit confirmation)
+    QObject::connect(demoDataBtn, &QPushButton::clicked, [&]() {
+        auto reply = QMessageBox::question(
+            &window,
+            "Load Demonstration Data",
+            "This will load labeled [DEMO] incidents, alerts, rescue vehicles, dispatch history, "
+            "live drill intel, notifications, and experiment charts.\n\n"
+            "Existing in-memory incident/vehicle/alert lists will be replaced with the demo dataset. Continue?",
+            QMessageBox::Yes | QMessageBox::No
+        );
+        if (reply != QMessageBox::Yes) return;
+
+        // 1. Seed 10 realistic interconnected incidents
+        clearIncidentsInMemory();
+        struct DemoInc { const char* type; const char* loc; const char* desc; Priority prio; Status st; };
+        const DemoInc demoIncs[] = {
+            {"Flood", "Muzaffarabad", "[DEMO] Flash flood rising near Neelum Bridge; 120 residents stranded.", CRITICAL, IN_PROGRESS},
+            {"Earthquake", "Islamabad", "[DEMO] 5.6 magnitude tremor in Sector F-10; structural inspection needed.", CRITICAL, IN_PROGRESS},
+            {"Fire", "Rawalpindi", "[DEMO] Commercial plaza fire on Murree Road; smoke on upper floors.", CRITICAL, PENDING},
+            {"Medical Emergency", "Lahore", "[DEMO] Multi-vehicle collision on Ring Road; triage required.", HIGH, IN_PROGRESS},
+            {"Building Collapse", "Karachi", "[DEMO] Partial warehouse roof collapse in SITE area; rescue team requested.", HIGH, PENDING},
+            {"Gas Explosion", "Peshawar", "[DEMO] Pipeline rupture near Ring Road market; area cordoned.", HIGH, PENDING},
+            {"Landslide", "Gilgit", "[DEMO] Karakoram Highway blocked near Danyore; ambulance route diverted.", MEDIUM, PENDING},
+            {"Traffic Accident", "Multan", "[DEMO] Bus breakdown & minor injuries near Chowk Kumharanwala.", MEDIUM, IN_PROGRESS},
+            {"Power Outage", "Quetta", "[DEMO] Feeder fault affecting clinic backup generator.", LOW, PENDING},
+            {"Drainage Blockage", "Hyderabad", "[DEMO] Storm drain overflow cleared after pump deployment.", LOW, RESOLVED}
+        };
+        for (const auto& d : demoIncs) {
+            Incident inc;
+            inc.type = d.type; inc.location = d.loc; inc.description = d.desc;
+            inc.priority = d.prio; inc.status = d.st;
+            addIncidentRecord(inc);
+        }
+
+        // 2. Seed 6 interconnected emergency alerts
+        gAlerts.clear();
+        struct DemoAlert { int incId; const char* t; const char* s; const char* l; const char* m; const char* st; const char* ts; };
+        const DemoAlert demoAlerts[] = {
+            {1, "Flood", "Critical", "Muzaffarabad", "[DEMO] Evacuate low-lying riverbanks immediately.", "Active", "23-12-2026 09:10 AM"},
+            {2, "Earthquake", "Critical", "Islamabad", "[DEMO] Aftershock advisory issued for Sector F-10.", "Active", "23-12-2026 09:18 AM"},
+            {3, "Fire", "High", "Rawalpindi", "[DEMO] Fire Trucks requested on Murree Road.", "Active", "23-12-2026 09:24 AM"},
+            {4, "Medical Emergency", "High", "Lahore", "[DEMO] Trauma units alerted on Ring Road.", "Acknowledged", "23-12-2026 09:30 AM"},
+            {7, "Landslide", "Medium", "Gilgit", "[DEMO] Heavy machinery moving toward Danyore.", "Acknowledged", "23-12-2026 09:42 AM"},
+            {10, "Drainage Blockage", "Low", "Hyderabad", "[DEMO] Drain cleared; normal traffic resumed.", "Resolved", "23-12-2026 08:50 AM"}
+        };
+        int aid = 1;
+        for (const auto& a : demoAlerts) {
+            gAlerts.push_back({aid++, a.incId, a.t, a.s, a.l, a.m, a.st, a.ts});
+        }
+        saveAlerts();
+
+        // 3. Seed 10 realistic rescue vehicles
+        clearVehiclesInMemory();
+        struct DemoVeh { const char* type; const char* loc; double eta; int completed; };
+        const DemoVeh demoVehs[] = {
+            {"Disaster Response Unit", "Muzaffarabad", 9.0, 4},
+            {"Rescue Vehicle", "Islamabad", 8.0, 6},
+            {"Fire Truck", "Rawalpindi", 6.5, 5},
+            {"Ambulance", "Lahore", 5.0, 9},
+            {"Ambulance", "Islamabad", 5.5, 7},
+            {"Fire Truck", "Karachi", 7.5, 3},
+            {"Rescue Vehicle", "Peshawar", 8.5, 4},
+            {"Police Vehicle", "Multan", 4.5, 8},
+            {"Disaster Response Unit", "Gilgit", 11.0, 2},
+            {"Police Vehicle", "Quetta", 5.0, 5}
+        };
+        for (const auto& dv : demoVehs) {
+            Vehicle v;
+            v.type = dv.type; v.location = dv.loc; v.estimatedResponseMin = dv.eta;
+            int idOut = 0;
+            addVehicleRecord(v, &idOut);
+            (void)idOut;
+        }
+
+        // 4. Create realistic Fleet dispatch history linked to those incidents
+        auto& fmgr = fleetPanel->dispatchManager();
+        fmgr.setPolicy(DISPATCH_SJF);
+        IncomingDispatchRequest rec;
+        fmgr.dispatchIncidentRequest(1, "Flood", "Muzaffarabad", "Critical", "Disaster Response Unit", rec);
+        fmgr.dispatchIncidentRequest(2, "Earthquake", "Islamabad", "Critical", "Rescue Vehicle", rec);
+        fmgr.dispatchIncidentRequest(3, "Fire", "Rawalpindi", "Critical", "Fire Truck", rec);
+        fmgr.dispatchIncidentRequest(4, "Medical Emergency", "Lahore", "High", "Ambulance", rec);
+        fmgr.dispatchIncidentRequest(5, "Building Collapse", "Karachi", "High", "Fire Truck", rec);
+        fmgr.dispatchIncidentRequest(6, "Gas Explosion", "Peshawar", "High", "Rescue Vehicle", rec);
+        fmgr.dispatchIncidentRequest(7, "Landslide", "Gilgit", "Medium", "Disaster Response Unit", rec);
+        fmgr.dispatchIncidentRequest(9, "Power Outage", "Quetta", "Low", "Police Vehicle", rec);
+
+        // 5. Inject SIMULATED_DEMO live intel drill events
+        externalService.injectExplicitDemoEvent("Flood", "[DEMO] Heavy Monsoon Surge Alert", "Muzaffarabad", 34.37, 73.47, "Critical", "145 mm / 6h");
+        externalService.injectExplicitDemoEvent("Earthquake", "[DEMO] M5.6 Regional Tremor Bulletin", "Islamabad", 33.68, 73.04, "High", "5.6 Mw");
+        externalService.injectExplicitDemoEvent("Fire", "[DEMO] Industrial Smoke Advisory", "Rawalpindi", 33.56, 73.01, "High", "AQI 290");
+        externalService.injectExplicitDemoEvent("Landslide", "[DEMO] KKH Route Advisory", "Gilgit", 35.92, 74.31, "Medium", "Blocked 4h");
+
+        // 6. Push interconnected notifications
+        NotificationCenter::instance().pushNotification("demo_flood", "Critical", "INCIDENT", "[DEMO] Flash Flood in Muzaffarabad", "DRU dispatched to Neelum Bridge.", "ALL", 1);
+        NotificationCenter::instance().pushNotification("demo_eq", "Critical", "DISPATCH", "[DEMO] Earthquake Response Islamabad", "Rescue Vehicle #2 assigned to Sector F-10.", "ALL", 2);
+        NotificationCenter::instance().pushNotification("demo_fire", "High", "IPC", "[DEMO] Fire Truck Routed via FIFO", "Murree Road plaza response active.", "ALL", 3);
+
+        // 7. Seed Resource & Shelter sample items (best-effort under active role)
+        try {
+            relief::Stock water;
+            water.id = "DEMO-WTR-1"; water.name = "[DEMO] Drinking Water"; water.agency = "NDMA";
+            water.location = "Islamabad"; water.category = "Water"; water.unit = "Liters";
+            water.total = 5000; water.minimum = 1000; water.active = true;
+            relief::Manager::save(water, false);
+
+            relief::Stock med;
+            med.id = "DEMO-MED-1"; med.name = "[DEMO] Trauma Medical Kits"; med.agency = "Rescue 1122";
+            med.location = "Rawalpindi"; med.category = "Medical"; med.unit = "Kits";
+            med.total = 250; med.minimum = 300; med.active = true;  // Low stock alert demo
+            relief::Manager::save(med, false);
+
+            relief::Shelter sh;
+            sh.id = "DEMO-SHL-1"; sh.name = "[DEMO] F-9 Relief Camp"; sh.agency = "NDMA";
+            sh.location = "Islamabad"; sh.type = "Temporary Camp"; sh.capacity = 400; sh.occupied = 180;
+            sh.facilities = "Medical, Water, Power"; sh.contact = "051-1122"; sh.mode = "Open";
+            relief::Manager::save(sh, false);
+        } catch (const std::exception&) {
+            // Silently skip if current operator role cannot write relief records or already seeded.
+        }
+
+        // 8. Run actual experiments so charts are populated immediately
+        auto report = runSchedulingComparisonExperiment({5, 10, 15, 25, 40, 60}, quantumSpin->value());
+        expBestLbl->setText(QString::fromStdString(report.bestAlgorithm));
+        expChart->setExperimentReport(report);
+        expSummaryLbl->setText(QString::fromStdString(report.analysisExplanation));
+        fleetPanel->runExperimentChart();
+
+        EventLogger::instance().log("DEMO", "INFO", "Loaded interconnected [DEMO] dataset across all EOC modules.");
+        noticeText->setText("[DEMO DATA LOADED] 10 incidents, 6 alerts, 10 vehicles, 8 dispatches, 4 drill intel events, and experiment charts populated.");
+        refreshAll();
     });
 
     // OS Monitor actions

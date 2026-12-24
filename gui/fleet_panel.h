@@ -18,6 +18,7 @@ public:
     ~FleetPanel() override;
 
     void refresh();
+    void runExperimentChart();
     FleetDispatchManager& dispatchManager() { return dispatchManager_; }
 
 private:
@@ -25,6 +26,8 @@ private:
     FleetDispatchManager dispatchManager_;
     std::atomic<bool> dirtyFlag_{false};
 
+    QLabel* emergencyBanner_ = nullptr;
+    QLabel* workerStatusLabel_ = nullptr;
     QLabel* totalLabel_ = nullptr;
     QLabel* availLabel_ = nullptr;
     QLabel* assignedLabel_ = nullptr;
@@ -41,6 +44,7 @@ private:
     QTableWidget* dispatchHistoryTable_ = nullptr;
     QTableWidget* schedTable_ = nullptr;
     QLabel* schedSummaryLabel_ = nullptr;
+    QWidget* expChartWidget_ = nullptr;
     QTimer* pollTimer_ = nullptr;
 };
 

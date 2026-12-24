@@ -17,11 +17,125 @@
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPen>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace {
+class FleetExperimentChartWidget : public QWidget {
+public:
+    explicit FleetExperimentChartWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumHeight(185);
+    }
+
+    void setPoints(const std::vector<DispatchExperimentPoint>& pts) {
+        points_ = pts;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.fillRect(rect(), QColor("#FFFFFF"));
+        p.setPen(QColor("#CBD5E1"));
+        p.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 8, 8);
+
+        if (points_.empty()) {
+            p.setPen(QColor("#64748B"));
+            p.drawText(rect(), Qt::AlignCenter,
+                       "Click 'Run RR vs SJF Experiment (X vs Y)' to plot dispatch completion time.");
+            return;
+        }
+
+        const int left = 54, right = 24, top = 30, bottom = 34;
+        QRect plot(left, top, std::max(10, width() - left - right),
+                   std::max(10, height() - top - bottom));
+
+        double maxY = 1.0;
+        for (const auto& pt : points_) {
+            maxY = std::max(maxY, std::max(pt.rrAvgCompletionMin, pt.sjfAvgCompletionMin));
+        }
+        maxY *= 1.15;
+
+        p.setPen(QColor("#0F172A"));
+        p.setFont(QFont("Sans", 9, QFont::Bold));
+        p.drawText(left, 18, "M6 Experiment: Dispatch Requests (X) vs Avg Completion Time in min (Y)");
+
+        // Grid + Y axis labels
+        p.setFont(QFont("Sans", 8));
+        for (int g = 0; g <= 4; g++) {
+            int y = plot.bottom() - (plot.height() * g) / 4;
+            double val = (maxY * g) / 4.0;
+            p.setPen(QColor("#E2E8F0"));
+            p.drawLine(plot.left(), y, plot.right(), y);
+            p.setPen(QColor("#64748B"));
+            p.drawText(4, y + 4, QString::number(val, 'f', 1));
+        }
+
+        // Axes
+        p.setPen(QPen(QColor("#475569"), 1.5));
+        p.drawLine(plot.topLeft(), plot.bottomLeft());
+        p.drawLine(plot.bottomLeft(), plot.bottomRight());
+
+        auto xAt = [&](size_t i) -> double {
+            if (points_.size() == 1) return plot.center().x();
+            return plot.left() + (plot.width() * static_cast<double>(i)) /
+                                     static_cast<double>(points_.size() - 1);
+        };
+        auto yAt = [&](double v) -> double {
+            return plot.bottom() - (v / maxY) * plot.height();
+        };
+
+        auto drawSeries = [&](bool isRR, const QColor& col) {
+            p.setPen(QPen(col, 2.5));
+            for (size_t i = 0; i + 1 < points_.size(); i++) {
+                double v1 = isRR ? points_[i].rrAvgCompletionMin : points_[i].sjfAvgCompletionMin;
+                double v2 = isRR ? points_[i + 1].rrAvgCompletionMin : points_[i + 1].sjfAvgCompletionMin;
+                p.drawLine(QPointF(xAt(i), yAt(v1)), QPointF(xAt(i + 1), yAt(v2)));
+            }
+            p.setBrush(col);
+            for (size_t i = 0; i < points_.size(); i++) {
+                double v = isRR ? points_[i].rrAvgCompletionMin : points_[i].sjfAvgCompletionMin;
+                QPointF pt(xAt(i), yAt(v));
+                p.drawEllipse(pt, 4, 4);
+                p.setPen(QColor("#334155"));
+                p.drawText(QPointF(pt.x() - 12, pt.y() - 7), QString::number(v, 'f', 1));
+                p.setPen(QPen(col, 2.5));
+            }
+        };
+
+        drawSeries(true, QColor("#7C3AED"));   // Round Robin
+        drawSeries(false, QColor("#059669"));  // SJF
+
+        // X labels
+        p.setPen(QColor("#475569"));
+        for (size_t i = 0; i < points_.size(); i++) {
+            p.drawText(QPointF(xAt(i) - 10, plot.bottom() + 18),
+                       QString::number(points_[i].requestCount));
+        }
+        p.drawText(plot.center().x() - 48, height() - 4, "Dispatch Requests (X)");
+
+        // Legend
+        p.setBrush(QColor("#7C3AED"));
+        p.setPen(Qt::NoPen);
+        p.drawRect(plot.right() - 165, 8, 10, 10);
+        p.setPen(QColor("#334155"));
+        p.drawText(plot.right() - 150, 17, "Round Robin");
+
+        p.setBrush(QColor("#059669"));
+        p.setPen(Qt::NoPen);
+        p.drawRect(plot.right() - 72, 8, 10, 10);
+        p.setPen(QColor("#334155"));
+        p.drawText(plot.right() - 57, 17, "SJF");
+    }
+
+private:
+    std::vector<DispatchExperimentPoint> points_;
+};
+
 QFrame* makeCard(const QString& title, const QString& color, QLabel*& valLabel) {
     QFrame* card = new QFrame;
     card->setStyleSheet("QFrame { background-color: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; }");
@@ -59,6 +173,14 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(12);
 
+    // Emergency Mode Banner (Member 2 coordinated response visibility)
+    emergencyBanner_ = new QLabel("Normal Dispatch Mode — All severity levels dispatched using active policy.");
+    emergencyBanner_->setStyleSheet(
+        "background-color: #ECFDF5; color: #065F46; border: 1px solid #A7F3D0;"
+        "padding: 7px 12px; border-radius: 6px; font-weight: bold;"
+    );
+    root->addWidget(emergencyBanner_);
+
     // KPI Cards
     QGridLayout* kpi = new QGridLayout;
     kpi->setSpacing(10);
@@ -75,6 +197,8 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
     QPushButton* addBtn = makeBtn("+ Add Vehicle", "#0D9488");
     QPushButton* assignBtn = makeBtn("Assign Vehicle", "#2563EB");
     QPushButton* releaseBtn = makeBtn("Release & Retry Queue", "#D97706");
+    QPushButton* workerBtn = makeBtn("Run Worker (fork/exec)", "#0284C7");
+    QPushButton* resFifoBtn = makeBtn("Send Resource FIFO", "#4F46E5");
 
     policyCombo_ = new QComboBox;
     policyCombo_->addItems({"Policy: Round Robin", "Policy: Shortest Job First (SJF)"});
@@ -90,6 +214,8 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
     toolbar->addWidget(addBtn);
     toolbar->addWidget(assignBtn);
     toolbar->addWidget(releaseBtn);
+    toolbar->addWidget(workerBtn);
+    toolbar->addWidget(resFifoBtn);
     toolbar->addSpacing(8);
     toolbar->addWidget(policyCombo_);
     toolbar->addWidget(quantumSpin_);
@@ -97,6 +223,13 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
     toolbar->addWidget(fifoStatusLabel_);
     toolbar->addStretch();
     root->addLayout(toolbar);
+
+    workerStatusLabel_ = new QLabel(
+        "OS Worker Status: Ready | Dispatch Semaphore Slots: " +
+        QString::number(dispatchManager_.getAvailableDispatchSlots()) + "/8 | Resource FIFO: " FLEET_RESOURCE_FIFO_PATH
+    );
+    workerStatusLabel_->setStyleSheet("color: #475569; font-size: 11px; padding: 2px 4px;");
+    root->addWidget(workerStatusLabel_);
 
     // Tabs for Vehicles / Dispatch Queue & History / RR & SJF Scheduler
     QTabWidget* tabs = new QTabWidget;
@@ -134,12 +267,17 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
     QHBoxLayout* schedBar = new QHBoxLayout;
     QPushButton* runRRBtn = makeBtn("Run Round Robin Dispatch", "#7C3AED");
     QPushButton* runSJFBtn = makeBtn("Run SJF Dispatch", "#059669");
-    schedSummaryLabel_ = new QLabel("Run Round Robin or SJF on active/sample dispatch jobs to inspect execution order, waiting time, and turnaround time.");
+    QPushButton* runExpBtn = makeBtn("Run RR vs SJF Experiment (X vs Y)", "#0D9488");
+    schedSummaryLabel_ = new QLabel("Run Round Robin, SJF, or the X-vs-Y experiment to inspect execution order, waiting time, turnaround time, and chart.");
     schedSummaryLabel_->setWordWrap(true);
     schedBar->addWidget(runRRBtn);
     schedBar->addWidget(runSJFBtn);
+    schedBar->addWidget(runExpBtn);
     schedBar->addWidget(schedSummaryLabel_, 1);
     schedLay->addLayout(schedBar);
+
+    expChartWidget_ = new FleetExperimentChartWidget;
+    schedLay->addWidget(expChartWidget_);
 
     schedTable_ = new QTableWidget(0, 7);
     schedTable_->setHorizontalHeaderLabels(
@@ -269,6 +407,46 @@ FleetPanel::FleetPanel(std::function<void()> onDataChanged, QWidget* parent)
         }
     });
 
+    QObject::connect(workerBtn, &QPushButton::clicked, [this]() {
+        int r = vehicleTable_->currentRow();
+        auto vehicles = getVehiclesSnapshot();
+        if (vehicles.empty()) {
+            QMessageBox::information(this, "No Vehicles", "Add or load demo vehicles first.");
+            return;
+        }
+        Vehicle v = (r >= 0 && r < static_cast<int>(vehicles.size())) ? vehicles[r] : vehicles[0];
+        int incId = v.incidentId > 0 ? v.incidentId : 1;
+        auto res = dispatchManager_.runDispatchWorker(incId, v.id, v.type, v.location, "Critical");
+        workerStatusLabel_->setText(
+            QString("OS Worker: %1 | PPID=%2 Child=%3 Exit=%4 | Slots=%5/8 | Pipe: %6")
+                .arg(res.success ? "OK" : "FAILED")
+                .arg(res.parentPid).arg(res.childPid).arg(res.exitCode)
+                .arg(dispatchManager_.getAvailableDispatchSlots())
+                .arg(QString::fromStdString(res.success ? res.pipeOutput : res.errorMessage))
+        );
+    });
+
+    QObject::connect(resFifoBtn, &QPushButton::clicked, [this]() {
+        auto vehicles = getVehiclesSnapshot();
+        if (vehicles.empty()) {
+            QMessageBox::information(this, "No Vehicles", "Add or load demo vehicles first.");
+            return;
+        }
+        int r = vehicleTable_->currentRow();
+        Vehicle v = (r >= 0 && r < static_cast<int>(vehicles.size())) ? vehicles[r] : vehicles[0];
+        int incId = v.incidentId > 0 ? v.incidentId : 1;
+        bool sent = dispatchManager_.sendResourceRequestFifo(incId, v.id, v.type + " support kit");
+        workerStatusLabel_->setText(
+            sent
+                ? QString("Resource FIFO SENT -> " FLEET_RESOURCE_FIFO_PATH " (Incident #%1, Team #%2)").arg(incId).arg(v.id)
+                : QString("Resource FIFO ready at " FLEET_RESOURCE_FIFO_PATH " (no reader attached right now; non-blocking).")
+        );
+    });
+
+    QObject::connect(runExpBtn, &QPushButton::clicked, [this]() {
+        runExperimentChart();
+    });
+
     auto buildJobsForLab = [this]() -> std::vector<FleetDispatchJob> {
         auto jobs = dispatchManager_.buildActiveDispatchJobs();
         if (!jobs.empty()) return jobs;
@@ -356,8 +534,44 @@ FleetPanel::~FleetPanel() {
     dispatchManager_.stopFifoReceiver();
 }
 
+void FleetPanel::runExperimentChart() {
+    auto pts = dispatchManager_.runDispatchExperiment({5, 10, 20, 40});
+    static_cast<FleetExperimentChartWidget*>(expChartWidget_)->setPoints(pts);
+
+    QStringList parts;
+    for (const auto& pt : pts) {
+        parts << QString("n=%1: RR=%2m, SJF=%3m")
+                     .arg(pt.requestCount)
+                     .arg(pt.rrAvgCompletionMin, 0, 'f', 1)
+                     .arg(pt.sjfAvgCompletionMin, 0, 'f', 1);
+    }
+    schedSummaryLabel_->setText("M6 Experiment (X=requests, Y=avg completion time): " + parts.join(" | "));
+}
+
 void FleetPanel::refresh() {
     auto stats = dispatchManager_.getStatistics();
+    auto pendingList = dispatchManager_.getPendingQueue();
+    int pausedCount = 0;
+    for (const auto& p : pendingList) {
+        if (p.status.find("Paused") != std::string::npos) pausedCount++;
+    }
+    if (dispatchManager_.isEmergencyMode()) {
+        emergencyBanner_->setText(
+            QString("COORDINATED EMERGENCY MODE ACTIVE — Low/Medium dispatches paused (%1 paused) | Critical/High incidents prioritized.")
+                .arg(pausedCount)
+        );
+        emergencyBanner_->setStyleSheet(
+            "background-color: #FEE2E2; color: #991B1B; border: 1px solid #FCA5A5;"
+            "padding: 7px 12px; border-radius: 6px; font-weight: bold;"
+        );
+    } else {
+        emergencyBanner_->setText("Normal Dispatch Mode — All severity levels dispatched using active policy.");
+        emergencyBanner_->setStyleSheet(
+            "background-color: #ECFDF5; color: #065F46; border: 1px solid #A7F3D0;"
+            "padding: 7px 12px; border-radius: 6px; font-weight: bold;"
+        );
+    }
+
     totalLabel_->setText(QString::number(stats.totalVehicles));
     availLabel_->setText(QString::number(stats.availableVehicles));
     assignedLabel_->setText(QString::number(stats.assignedVehicles));

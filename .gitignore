@@ -37,3 +37,9 @@ tests/*.db*
 /tests/test_banker
 /tests/test_resources
 /tests/test_resource_gui
+
+# xv6 build artifacts
+xv6/xv6-riscv/kernel/kernel
+xv6/xv6-riscv/fs.img
+xv6/xv6-riscv/*.o
+xv6/xv6-riscv/*.d
